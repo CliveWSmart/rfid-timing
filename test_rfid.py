@@ -23,7 +23,7 @@ class ProtoTests(unittest.TestCase):
         self.assertEqual(P.build_frame(P.CMD_FREQ, bytes([46, 31]))[2:5], bytes.fromhex("22 2E 1F"))
 
     def test_forbidden_commands_cannot_be_built(self):
-        for cmd in (0x28, 0x05, 0x06, 0x04, 0x02, 0xFF):
+        for cmd in (0x28, 0x05, 0x06, 0x04, 0x03, 0xFF):
             with self.assertRaises(P.ProtocolError):
                 P.build_frame(cmd)
 
@@ -32,6 +32,14 @@ class ProtoTests(unittest.TestCase):
         i = P.decode_info(f.data)
         self.assertEqual((i["fw"], i["power_dbm"], i["scan_ms"], i["min_ch"], i["max_ch"]),
                          ("2.50", 30, 1000, 0, 62))
+
+    def test_read_tid_request_matches_hardware_probe(self):
+        # Exact frame that worked on Reader 3 (answer mode) on 2026-10-04.
+        data = P.build_read_tid_data(bytes.fromhex("3030303034000000"))
+        self.assertEqual(P.build_frame(P.CMD_READ_MEM, data),
+                         bytes.fromhex("14 00 02 04 30 30 30 30 34 00 00 00 02 00 06 00 00 00 00 4A 23"))
+        with self.assertRaises(P.ProtocolError):
+            P.build_read_tid_data(b"\x01")
 
     def test_decode_inventory_spec_example(self):
         (f,) = P.FrameParser().feed(INV_REPLY)
@@ -160,6 +168,25 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(j["confirmed"]["mode_restored"], "active")
         self.assertEqual(self.fake.read_mode, 1)
         self.assertEqual(self.fake.mode_state, 2)
+
+    async def test_inventory_with_tid_and_read_tid(self):
+        self.fake.always = True
+        await self.http("POST", "/readers/1/mode", {"mode": "active"})
+        status, j = await self.http("POST", "/readers/1/inventory", {"tid": True})
+        self.assertEqual(status, 200, j)
+        self.assertEqual(len(j["confirmed"]["tags"]), 2)
+        for tag in j["confirmed"]["tags"]:
+            self.assertTrue(tag["tid"].startswith("E2003412"), tag)
+        self.assertEqual(j["confirmed"]["mode_restored"], "active")
+        self.assertEqual(self.fake.read_mode, 1)
+        status, j = await self.http("POST", "/readers/1/read-tid", {"epc": "3030303032000000"})
+        self.assertEqual((status, j["confirmed"]["tid"][:8]), (200, "E2003412"))
+        self.assertEqual(self.fake.read_mode, 1)
+        status, j = await self.http("POST", "/readers/1/read-tid", {"epc": "3030303039000000"})
+        self.assertEqual(status, 502)              # no such tag: reader says FB
+        self.assertEqual(self.fake.read_mode, 1)   # still restored after the failure
+        self.assertEqual((await self.http("POST", "/readers/1/read-tid", {"epc": "xyz"}))[0], 400)
+        self.assertEqual((await self.http("POST", "/readers/1/read-tid", {"epc": "30"}))[0], 400)
 
     async def test_inventory_empty_field(self):
         self.fake.tags = []

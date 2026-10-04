@@ -61,6 +61,15 @@ class FakeReader:
             if not here:
                 return self.reply(cmd, 0xFB)
             return self.reply(cmd, 0x01, bytes([len(here)]) + b"".join(bytes([len(t)]) + t for t in here))
+        if cmd == 0x02:
+            if self.read_mode == 1:
+                return self.reply(0x00, 0xFE)  # real reader refuses memory reads in active mode
+            n = data[0] * 2 if data else 0
+            epc = data[1:1 + n]
+            if any(t == epc and self._in_field(i) for i, t in enumerate(self.tags)) and len(data) == n + 8 \
+                    and data[1 + n:] == bytes([2, 0, 6, 0, 0, 0, 0]):
+                return self.reply(cmd, 0, bytes.fromhex("E2003412") + epc)
+            return self.reply(cmd, 0xFB)
         if cmd == 0x36:
             return self.reply(cmd, 0, bytes([0, 0, 0, 0, self.read_mode, self.mode_state, self.mem_inven,
                                              self.first_adr, self.word_num, self.tag_time, 0, 0]))

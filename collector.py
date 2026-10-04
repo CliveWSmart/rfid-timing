@@ -17,6 +17,7 @@ Hardware safety: only commands in rfidproto.SENDABLE can be sent. Baud rate
 import argparse
 import asyncio
 import collections
+import contextlib
 import csv
 import json
 import logging
@@ -424,10 +425,14 @@ class Reader:
         wm = await self.get_workmode()
         return {"requested": mode, "mode": wm["mode"], "work_mode": wm}
 
-    async def inventory(self):
-        """One-off inventory (spec 4.4). In active mode the reader pushes reads
-        continuously, so we switch to answer mode, inventory once, and restore
-        the previous work mode. Reads are not collected during that ~1 s window.
+    @contextlib.asynccontextmanager
+    async def answer_mode(self):
+        """Temporarily put an active-mode reader into answer mode (spec 4.4).
+
+        In active mode the reader pushes reads continuously and refuses memory
+        reads (status FE), so one-off commands need answer mode. The previous
+        work mode is restored on exit and read back. Reads are NOT collected
+        during this window (typically 1-3 s). One at a time per reader.
         """
         async with self._inv_lock:
             wm = await self.get_workmode()
@@ -435,24 +440,52 @@ class Reader:
             if was_active:
                 await self.set_mode("answer")
             try:
-                # 0xFB = "no tag"; not documented whether an empty field gives FB or
-                # status 01 with Num 0, so both mean "no tags".
-                timeout = self.info["scan_ms"] / 1000 + 1.5
-                try:
-                    reply = await self.command(P.CMD_INVENTORY, ok=(0x01, 0x00), timeout=timeout)
-                    epcs = P.decode_inventory(reply.data)
-                except ReaderError as e:
-                    if "no tag" not in str(e):
-                        raise
-                    epcs = []
+                yield was_active
             finally:
                 if was_active:
-                    await self.command(P.CMD_SET_MODE, P.encode_workmode(P.READ_MODE_ACTIVE, wm))
-                    after = await self.get_workmode()
-                    if after["read_mode"] != P.READ_MODE_ACTIVE:
-                        log.error("reader %d: FAILED TO RESTORE ACTIVE MODE after inventory", self.id)
-        return {"tags": [{"epc": e, "bib": P.epc_ascii(e)} for e in epcs],
-                "mode_restored": self.workmode["mode"] if was_active else None}
+                    try:
+                        await self.command(P.CMD_SET_MODE, P.encode_workmode(P.READ_MODE_ACTIVE, wm))
+                        if (await self.get_workmode())["read_mode"] != P.READ_MODE_ACTIVE:
+                            log.error("reader %d: FAILED TO RESTORE ACTIVE MODE", self.id)
+                    except Exception:
+                        log.exception("reader %d: FAILED TO RESTORE ACTIVE MODE", self.id)
+
+    async def _inventory(self):
+        # 0xFB = "no tag"; not documented whether an empty field gives FB or
+        # status 01 with Num 0, so both mean "no tags".
+        try:
+            reply = await self.command(P.CMD_INVENTORY, ok=(0x01, 0x00),
+                                       timeout=self.info["scan_ms"] / 1000 + 1.5)
+            return P.decode_inventory(reply.data)
+        except ReaderError as e:
+            if "no tag" in str(e):
+                return []
+            raise
+
+    async def _read_tid(self, epc_hex):
+        reply = await self.command(P.CMD_READ_MEM, P.build_read_tid_data(bytes.fromhex(epc_hex)))
+        return reply.data.hex().upper()
+
+    async def inventory(self, with_tid=False):
+        """One-off inventory; with_tid also reads each tag's TID in the same window."""
+        async with self.answer_mode() as was_active:
+            tags = []
+            for epc in await self._inventory():
+                tag = {"epc": epc, "bib": P.epc_ascii(epc)}
+                if with_tid:
+                    try:
+                        tag["tid"] = await self._read_tid(epc)
+                    except CommandTimeout:
+                        raise
+                    except ReaderError as e:
+                        tag["tid"], tag["tid_error"] = None, str(e)
+                tags.append(tag)
+        return {"tags": tags, "mode_restored": self.workmode["mode"] if was_active else None}
+
+    async def read_tid(self, epc_hex):
+        async with self.answer_mode() as was_active:
+            tid = await self._read_tid(epc_hex)
+        return {"epc": epc_hex, "tid": tid, "mode_restored": self.workmode["mode"] if was_active else None}
 
     async def beep(self):
         # ActiveT, SilentT, Times. Units not documented in the spec: see NOTES.md.
@@ -559,7 +592,7 @@ class Collector:
 
     # ---- local HTTP API (spec 4.4). Raw asyncio streams, JSON, localhost only.
 
-    ROUTE = re.compile(r"^/readers/(\d+)/(power|frequency|scantime|mode|beep|inventory)$")
+    ROUTE = re.compile(r"^/readers/(\d+)/(power|frequency|scantime|mode|beep|inventory|read-tid)$")
     REASONS = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found",
                415: "Unsupported Media Type", 502: "Bad Gateway", 503: "Service Unavailable"}
 
@@ -656,7 +689,16 @@ class Collector:
                 raise ValueError('mode must be "answer" or "active"')
             return await reader.set_mode(a["mode"], baseline=a.get("baseline") is True)
         if what == "inventory":
-            return await reader.inventory()
+            return await reader.inventory(with_tid=a.get("tid") is True)
+        if what == "read-tid":
+            epc = a.get("epc")
+            try:
+                if not isinstance(epc, str):
+                    raise P.ProtocolError("epc must be a hex string")
+                P.build_read_tid_data(bytes.fromhex(epc))
+            except (ValueError, P.ProtocolError) as e:
+                raise ValueError(f"bad epc: {e}") from None
+            return await reader.read_tid(epc.upper())
         return await reader.beep()
 
     async def _sse(self, w):

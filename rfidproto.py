@@ -22,7 +22,8 @@ CMD_BEEP = 0x33
 CMD_SET_MODE = 0x35
 CMD_GET_MODE = 0x36
 CMD_INVENTORY = 0x01  # Gen2 multi-tag inventory (spec 2.4, verified)
-SENDABLE = {CMD_INVENTORY, CMD_INFO, CMD_FREQ, CMD_SCAN, CMD_POWER, CMD_BEEP, CMD_SET_MODE, CMD_GET_MODE}
+CMD_READ_MEM = 0x02   # read tag memory. Only ever used for TID (read-only). Layout verified on Reader 3 2026-10-04
+SENDABLE = {CMD_INVENTORY, CMD_READ_MEM, CMD_INFO, CMD_FREQ, CMD_SCAN, CMD_POWER, CMD_BEEP, CMD_SET_MODE, CMD_GET_MODE}
 
 # Hardware safety: these break the reader / destroy tags. build_frame() refuses
 # them, and anything not in SENDABLE, so they cannot be sent even by mistake.
@@ -176,6 +177,19 @@ def decode_inventory(data):
         epcs.append(data[i + 1:i + 1 + n].hex().upper())
         i += 1 + n
     return epcs
+
+
+def build_read_tid_data(epc):
+    """0x02 request data to read a tag's TID (read-only):
+    ENum | EPC | Mem | WordPtr | Num | Pwd[4]
+    ENum = EPC length in 16-bit words, Mem 02 = TID, start at word 0, 6 words
+    (12 bytes), access password 00000000. Verified on Reader 3, answer mode only:
+    in active mode the reader answers 'illegal command' (status FE, Cmd 00).
+    """
+    epc = bytes(epc)
+    if not 2 <= len(epc) <= 30 or len(epc) % 2:
+        raise ProtocolError("EPC must be 2..30 bytes, a whole number of words")
+    return bytes([len(epc) // 2]) + epc + bytes([0x02, 0x00, 0x06, 0, 0, 0, 0])
 
 
 def encode_workmode(read_mode, wm):
