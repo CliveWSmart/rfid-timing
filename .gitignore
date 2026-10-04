@@ -8,3 +8,4 @@ logs/
 *.csv
 config.local.*
 .env
+backups/
