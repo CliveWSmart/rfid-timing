@@ -23,7 +23,7 @@ class ProtoTests(unittest.TestCase):
         self.assertEqual(P.build_frame(P.CMD_FREQ, bytes([46, 31]))[2:5], bytes.fromhex("22 2E 1F"))
 
     def test_forbidden_commands_cannot_be_built(self):
-        for cmd in (0x28, 0x05, 0x06, 0x04, 0x01, 0xFF):
+        for cmd in (0x28, 0x05, 0x06, 0x04, 0x02, 0xFF):
             with self.assertRaises(P.ProtocolError):
                 P.build_frame(cmd)
 
@@ -32,6 +32,13 @@ class ProtoTests(unittest.TestCase):
         i = P.decode_info(f.data)
         self.assertEqual((i["fw"], i["power_dbm"], i["scan_ms"], i["min_ch"], i["max_ch"]),
                          ("2.50", 30, 1000, 0, 62))
+
+    def test_decode_inventory_spec_example(self):
+        (f,) = P.FrameParser().feed(INV_REPLY)
+        self.assertEqual(P.decode_inventory(f.data), ["3030303032000000"])
+        self.assertEqual(P.decode_inventory(b""), [])
+        with self.assertRaises(P.ProtocolError):
+            P.decode_inventory(bytes([1, 8, 0x30]))
 
     def test_parser_split_merged_and_garbage(self):
         push = bytes.fromhex("0D 00 EE 00 30 30 30 30 32 00 00 00")
@@ -142,6 +149,22 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((wm["mode"], wm["mode_state"], wm["mem_inven"], wm["first_adr"], wm["word_num"], wm["tag_time"]),
                          ("active", 2, 4, 2, 4, 0))
         self.assertEqual([d for c, d in self.fake.received if c == 0x35], [bytes.fromhex("01 02 04 02 04 00")])
+
+    async def test_inventory_restores_active_mode(self):
+        self.fake.always = True
+        await self.http("POST", "/readers/1/mode", {"mode": "active"})
+        status, j = await self.http("POST", "/readers/1/inventory")
+        self.assertEqual(status, 200, j)
+        self.assertEqual({t["epc"] for t in j["confirmed"]["tags"]}, {"3030303031000000", "3030303032000000"})
+        self.assertEqual(j["confirmed"]["tags"][0]["bib"] in ("00001", "00002"), True)
+        self.assertEqual(j["confirmed"]["mode_restored"], "active")
+        self.assertEqual(self.fake.read_mode, 1)
+        self.assertEqual(self.fake.mode_state, 2)
+
+    async def test_inventory_empty_field(self):
+        self.fake.tags = []
+        status, j = await self.http("POST", "/readers/1/inventory")
+        self.assertEqual((status, j["confirmed"]["tags"]), (200, []))
 
     async def test_bad_requests(self):
         self.assertEqual((await self.http("POST", "/readers/1/power", {"dbm": 31}))[0], 400)

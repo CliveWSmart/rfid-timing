@@ -258,6 +258,7 @@ class Reader:
         self._writer = None
         self._pending = None    # (cmd, future) for the one outstanding command
         self._cmd_lock = asyncio.Lock()
+        self._inv_lock = asyncio.Lock()
         self._attempt = 0
 
     # ---- connection lifecycle (spec 4.1)
@@ -364,8 +365,9 @@ class Reader:
 
     # ---- command side
 
-    async def command(self, cmd, data=b""):
-        """Send one command and wait for its reply (one outstanding at a time)."""
+    async def command(self, cmd, data=b"", ok=(0,), timeout=COMMAND_TIMEOUT_S):
+        """Send one command and wait for its reply (one outstanding at a time).
+        `ok` = status codes that count as success (inventory answers 0x01)."""
         frame = P.build_frame(cmd, data)  # refuses anything not allowed
         async with self._cmd_lock:
             if self._writer is None:
@@ -374,12 +376,12 @@ class Reader:
             self._pending = (cmd, fut)
             try:
                 self._writer.write(frame)
-                reply = await asyncio.wait_for(fut, COMMAND_TIMEOUT_S)
+                reply = await asyncio.wait_for(fut, timeout)
             except asyncio.TimeoutError:
                 raise CommandTimeout(f"no reply to 0x{cmd:02X}") from None
             finally:
                 self._pending = None
-        if reply.cmd == 0x00 or reply.status != 0:
+        if reply.cmd == 0x00 or reply.status not in ok:
             raise ReaderError(f"cmd 0x{cmd:02X} failed: "
                               f"{P.STATUS_NAMES.get(reply.status, hex(reply.status))}")
         return reply
@@ -421,6 +423,36 @@ class Reader:
         await self.command(P.CMD_SET_MODE, P.encode_workmode(read_mode, wm))
         wm = await self.get_workmode()
         return {"requested": mode, "mode": wm["mode"], "work_mode": wm}
+
+    async def inventory(self):
+        """One-off inventory (spec 4.4). In active mode the reader pushes reads
+        continuously, so we switch to answer mode, inventory once, and restore
+        the previous work mode. Reads are not collected during that ~1 s window.
+        """
+        async with self._inv_lock:
+            wm = await self.get_workmode()
+            was_active = wm["read_mode"] == P.READ_MODE_ACTIVE
+            if was_active:
+                await self.set_mode("answer")
+            try:
+                # 0xFB = "no tag"; not documented whether an empty field gives FB or
+                # status 01 with Num 0, so both mean "no tags".
+                timeout = self.info["scan_ms"] / 1000 + 1.5
+                try:
+                    reply = await self.command(P.CMD_INVENTORY, ok=(0x01, 0x00), timeout=timeout)
+                    epcs = P.decode_inventory(reply.data)
+                except ReaderError as e:
+                    if "no tag" not in str(e):
+                        raise
+                    epcs = []
+            finally:
+                if was_active:
+                    await self.command(P.CMD_SET_MODE, P.encode_workmode(P.READ_MODE_ACTIVE, wm))
+                    after = await self.get_workmode()
+                    if after["read_mode"] != P.READ_MODE_ACTIVE:
+                        log.error("reader %d: FAILED TO RESTORE ACTIVE MODE after inventory", self.id)
+        return {"tags": [{"epc": e, "bib": P.epc_ascii(e)} for e in epcs],
+                "mode_restored": self.workmode["mode"] if was_active else None}
 
     async def beep(self):
         # ActiveT, SilentT, Times. Units not documented in the spec: see NOTES.md.
@@ -527,7 +559,7 @@ class Collector:
 
     # ---- local HTTP API (spec 4.4). Raw asyncio streams, JSON, localhost only.
 
-    ROUTE = re.compile(r"^/readers/(\d+)/(power|frequency|scantime|mode|beep)$")
+    ROUTE = re.compile(r"^/readers/(\d+)/(power|frequency|scantime|mode|beep|inventory)$")
     REASONS = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found",
                415: "Unsupported Media Type", 502: "Bad Gateway", 503: "Service Unavailable"}
 
@@ -623,6 +655,8 @@ class Collector:
             if a.get("mode") not in ("answer", "active"):
                 raise ValueError('mode must be "answer" or "active"')
             return await reader.set_mode(a["mode"], baseline=a.get("baseline") is True)
+        if what == "inventory":
+            return await reader.inventory()
         return await reader.beep()
 
     async def _sse(self, w):

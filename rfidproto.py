@@ -21,7 +21,8 @@ CMD_POWER = 0x2F
 CMD_BEEP = 0x33
 CMD_SET_MODE = 0x35
 CMD_GET_MODE = 0x36
-SENDABLE = {CMD_INFO, CMD_FREQ, CMD_SCAN, CMD_POWER, CMD_BEEP, CMD_SET_MODE, CMD_GET_MODE}
+CMD_INVENTORY = 0x01  # Gen2 multi-tag inventory (spec 2.4, verified)
+SENDABLE = {CMD_INVENTORY, CMD_INFO, CMD_FREQ, CMD_SCAN, CMD_POWER, CMD_BEEP, CMD_SET_MODE, CMD_GET_MODE}
 
 # Hardware safety: these break the reader / destroy tags. build_frame() refuses
 # them, and anything not in SENDABLE, so they cannot be sent even by mistake.
@@ -36,6 +37,7 @@ STATUS_NAMES = {
     0xFD: "length error", 0xFE: "illegal command", 0xFF: "parameter error",
 }
 
+READ_MODE_ACTIVE = 1
 READ_MODES = {0: "answer", 1: "active", 2: "trigger", 3: "trigger"}  # 2/3 unverified
 
 
@@ -160,6 +162,20 @@ def decode_workmode(data):
         "word_num": word_num,
         "tag_time": tag_time,
     }
+
+
+def decode_inventory(data):
+    """0x01 reply data: Num | [EpcLen | EPC...] x Num (spec 2.5). Returns EPC hex strings."""
+    if not data:
+        return []
+    num, i, epcs = data[0], 1, []
+    for _ in range(num):
+        if i >= len(data) or i + 1 + data[i] > len(data):
+            raise ProtocolError("inventory reply truncated")
+        n = data[i]
+        epcs.append(data[i + 1:i + 1 + n].hex().upper())
+        i += 1 + n
+    return epcs
 
 
 def encode_workmode(read_mode, wm):

@@ -56,6 +56,11 @@ class FakeReader:
     def _handle(self, cmd, data):
         if cmd == 0x21:
             return self.reply(cmd, 0, bytes([2, 0x50, 9, 3, self.maxfre, self.minfre, self.power, self.scan]))
+        if cmd == 0x01:
+            here = [t for i, t in enumerate(self.tags) if self._in_field(i)]
+            if not here:
+                return self.reply(cmd, 0xFB)
+            return self.reply(cmd, 0x01, bytes([len(here)]) + b"".join(bytes([len(t)]) + t for t in here))
         if cmd == 0x36:
             return self.reply(cmd, 0, bytes([0, 0, 0, 0, self.read_mode, self.mode_state, self.mem_inven,
                                              self.first_adr, self.word_num, self.tag_time, 0, 0]))
