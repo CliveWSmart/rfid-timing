@@ -42,6 +42,20 @@ check('first error text', $r['errors'][0], 'Row 2: bib "abc" must be a whole num
 
 $r = parse_participants_csv("name,gender\nA,F\n");
 check('missing bib column', count($r['errors']) === 1 && str_contains($r['errors'][0], '"bib"'), true);
+$r = parse_participants_csv("bib,gender\n1,F\n");
+check('missing name columns', count($r['errors']) === 1 && str_contains($r['errors'][0], 'first_name'), true);
+
+// first_name + last_name columns, and Excel's "every row is one quoted cell" artifact
+$r = parse_participants_csv("bib,first_name,last_name,gender,category\n3,Sipho,Dlamini,M,Master\n4,Lerato,,F,\n");
+check('first_name + last_name joined', array_column($r['rows'], 'name'), ['Sipho Dlamini', 'Lerato']);
+$r = parse_participants_csv("\xEF\xBB\xBF\"bib,first_name,last_name,gender,category\"\r\n\"1,Thabo,Mokoena,M,Senior\"\r\n\"2,Annelie,van der Merwe,F,Veteran\"\r\n");
+check('whole-line-quoted rows', $r, ['rows' => [
+    ['bib' => 1, 'name' => 'Thabo Mokoena', 'gender' => 'M', 'category' => 'Senior'],
+    ['bib' => 2, 'name' => 'Annelie van der Merwe', 'gender' => 'F', 'category' => 'Veteran']], 'errors' => []]);
+$r = parse_participants_csv("\"bib;name\"\n\"5;Zoe Smith\"\n");
+check('whole-line-quoted with semicolons', array_column($r['rows'], 'name'), ['Zoe Smith']);
+$r = parse_participants_csv("name\nJust A Name\n");
+check('a single-column file is still an error', count($r['errors']) > 0, true);
 check('empty file', parse_participants_csv('')['errors'], ['The file is empty.']);
 check('header only', parse_participants_csv("bib,name\n")['errors'], ['The file has a header but no participants.']);
 check('invalid UTF-8', parse_participants_csv("bib,name\n1,Zo\xEB\n")['errors'], ['The file is not valid UTF-8 text.']);

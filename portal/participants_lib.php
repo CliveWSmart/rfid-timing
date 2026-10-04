@@ -10,6 +10,8 @@ const CSV_MAX_ROWS = 20000;
 const CSV_COLUMNS = [
     'bib' => ['bib', 'bibnumber', 'bibno'],
     'name' => ['name', 'fullname'],
+    'first' => ['firstname', 'givenname', 'first'],
+    'last' => ['lastname', 'surname', 'familyname', 'last'],
     'gender' => ['gender', 'sex'],
     'category' => ['category', 'agecategory', 'agegroup', 'cat'],
 ];
@@ -39,7 +41,17 @@ function check_participant(string $bibText, string $name, string $gender, string
     return [['bib' => (int)$bibText, 'name' => $name, 'gender' => $g, 'category' => $category], []];
 }
 
-// Parse a participant CSV (UTF-8 text). Returns ['rows' => [...], 'errors' => [...]].
+// Excel sometimes saves every row as ONE quoted cell: "1,Thabo,Mokoena,M,Senior". A record with a
+// single field that itself contains the delimiter is split again so such files import too.
+function split_record(array $rec, string $delim): array {
+    if (count($rec) === 1 && is_string($rec[0]) && str_contains($rec[0], $delim)) {
+        return str_getcsv($rec[0], $delim, '"', '');
+    }
+    return $rec;
+}
+
+// Parse a participant CSV (UTF-8 text). The name can be one "name" column, or "first_name" and
+// "last_name" columns (joined with a space). Returns ['rows' => [...], 'errors' => [...]].
 // Either everything is valid, or `errors` says which rows to fix and nothing should be imported.
 // Row numbers match what Excel shows (row 1 is the header).
 function parse_participants_csv(string $csv): array {
@@ -63,6 +75,7 @@ function parse_participants_csv(string $csv): array {
     if ($header === false || $header === [null]) {
         return ['rows' => [], 'errors' => ['The file is empty.']];
     }
+    $header = split_record($header, $delim);
     $col = [];
     foreach ($header as $i => $h) {
         $key = preg_replace('/[^a-z0-9]/', '', strtolower((string)$h));
@@ -72,10 +85,12 @@ function parse_participants_csv(string $csv): array {
             }
         }
     }
-    foreach (['bib', 'name'] as $need) {
-        if (!isset($col[$need])) {
-            $errors[] = "Row 1: the header row needs a \"$need\" column (found: " . implode(', ', array_map('strval', $header)) . ').';
-        }
+    $found = implode(', ', array_map('strval', $header));
+    if (!isset($col['bib'])) {
+        $errors[] = "Row 1: the header row needs a \"bib\" column (found: $found).";
+    }
+    if (!isset($col['name']) && !isset($col['first']) && !isset($col['last'])) {
+        $errors[] = "Row 1: the header row needs a \"name\" column, or \"first_name\" and \"last_name\" (found: $found).";
     }
     if ($errors) {
         return ['rows' => [], 'errors' => $errors];
@@ -93,8 +108,10 @@ function parse_participants_csv(string $csv): array {
             $errors[] = 'Too many rows (max ' . CSV_MAX_ROWS . ').';
             break;
         }
+        $rec = split_record($rec, $delim);
         $get = fn(string $f): string => isset($col[$f]) ? trim((string)($rec[$col[$f]] ?? '')) : '';
-        [$row, $rowErrors] = check_participant($get('bib'), $get('name'), $get('gender'), $get('category'));
+        $name = isset($col['name']) ? $get('name') : trim($get('first') . ' ' . $get('last'));
+        [$row, $rowErrors] = check_participant($get('bib'), $name, $get('gender'), $get('category'));
         if ($row !== null) {
             if (isset($seen[$row['bib']])) {
                 $rowErrors[] = "bib {$row['bib']} is already used on row {$seen[$row['bib']]}";

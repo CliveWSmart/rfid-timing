@@ -71,7 +71,7 @@ function renderImport() {
   } }, 'Import (replaces the list)');
   return el('div', { class: 'panel' }, el('h3', {}, 'Import from CSV'),
     el('p', { class: 'muted small' },
-      'The first row must be a header with the columns bib and name; gender (M, F or X) and category are optional. ' +
+      'The first row must be a header with the columns bib and name (or first_name and last_name); gender (M, F or X) and category are optional. ' +
       'Comma or semicolon separated (Excel\'s "CSV" works). Importing replaces the whole list for this event. ' +
       'If anything in the file is wrong, nothing is imported and you are told which rows to fix.'),
     el('pre', { class: 'sample' }, 'bib,name,gender,category\n12,Anna Smith,F,Senior\n13,Jan Botha,M,Vet 40'),
