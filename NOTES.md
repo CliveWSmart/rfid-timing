@@ -18,7 +18,21 @@ Decisions and hardware learnings, so each phase starts with context. Spec: `SPEC
 - **Parser:** frame length = Len+1, CRC checked, bad CRC drops one byte and resyncs. Plus a plausibility check (Adr must be 0x00, Status must be one of the spec 2.3 codes) so a junk byte can't make the parser wait for up to 256 bytes and swallow good frames. This was found by a failing test. Consequence: a reply with a status code outside the 2.3 table would be discarded and show up as "bytes discarded" in the log.
 - **Reconnect:** backoff 1, 2, 5, 10 s then every 10 s. Health check = 0x21 every 10 s; 3 missed replies drops the connection.
 
+## Phase 2 decisions (agreed 2026-10-04)
+
+- **Portal = `portal/`**: `index.php` (static page), `style.css`, `app.js` (vanilla JS), `api.php` (JSON), `lib.php` (PDO + collector call). Plain PHP 8.2, no Composer. Needs `php8.2-sqlite3` (installed on the dev box).
+- **Run it:** `PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8080 -t portal` then open http://127.0.0.1:8080/ . The workers matter: Test read can hold a request for a few seconds and would otherwise block the one-second polls.
+- **Live updates by polling** `api.php?a=poll` every second (not SSE). It returns collector `/readers`, reads/sec (from `raw_reads`, 5 s window) and the latest 50 passes (from `passes`).
+- **The portal never talks to readers.** Commands go browser -> `api.php?a=cmd` -> collector API. Only these ops are allowed through: power, frequency, scantime, mode, beep, inventory, read-tid. POSTs are same-origin only.
+- **Portal DB access is read-only** (`PRAGMA query_only`). Phase 3 will need a writable connection for events/participants.
+- **Test read** = `inventory {"tid":true}`: briefly pauses collection on that reader (about 1-3 s), shows EPC, bib and TID, restores active mode. The mode switch to answer asks for confirmation because nothing is timed in answer mode.
+- **No names yet** (participants are Phase 3): the live table shows bib (EPC decoded as ASCII) and EPC.
+- **Not in Phase 2:** reader edit screen (name/IP/port/timing point/enabled) -> Phase 3; beeper on/off toggle (ModeState bit2 unverified); "baseline work mode" button (API supports `{"baseline":true}` but the UI doesn't expose it).
+- Tested in headless Chromium against the fake reader (clicks, confirmed values, Test read, offline card). Not yet tried against the real readers.
+
 ## Open / unverified (needs hardware)
+
+- **WSL2 wall clock steps.** In one test run the wall clock jumped back 2.25 s while the monotonic clock advanced 50 ms (a pass even ended up with first_ms > last_ms). Pass detection uses the monotonic clock so it was unaffected, but `ts_utc_ms` (used for results) can be wrong by seconds if the clock is stepped during an event. Raw reads also store `mono_ns` so it is recoverable within a session. Needs a decision (see the end of the Phase 2 summary).
 
 - **Beep (0x33) parameter values.** Spec gives the fields (ActiveT, SilentT, Times) but not units. `POST /beep` sends `01 01 01` as a guess at "short beep, once". Check on the real reader and adjust.
 - Whether the three readers are in answer or active mode right now. The collector reports it on connect.
