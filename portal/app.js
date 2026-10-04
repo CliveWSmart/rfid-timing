@@ -1,31 +1,8 @@
-// Portal front end: plain JS, no libraries. Polls api.php every second.
+// Live page: reader cards and the pass table. Plain JS, no libraries. Polls api.php every second.
+// Shared helpers (el, api, timeFmt, $) are in common.js.
 'use strict';
 
 const POLL_MS = 1000;
-const TZ = 'Africa/Johannesburg';
-const timeFmt = new Intl.DateTimeFormat('en-ZA', {
-  timeZone: TZ, hour: '2-digit', minute: '2-digit', second: '2-digit',
-  hour12: false, fractionalSecondDigits: 3,
-});
-
-// Small DOM helper. Everything uses textContent, never innerHTML, so tag data can't inject markup.
-function el(tag, attrs, ...kids) {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (k === 'class') e.className = v;
-    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-    else e.setAttribute(k, v);
-  }
-  for (const kid of kids) e.append(kid);
-  return e;
-}
-
-async function api(action, body) {
-  const opt = body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {};
-  const r = await fetch('api.php?a=' + action, opt);
-  return r.json();   // api.php always answers JSON, including errors
-}
-
 /* ------------------------------------------------------------ readers */
 
 const cards = new Map();   // reader id -> { root, ctl: {...} }
@@ -186,8 +163,6 @@ function updateCard(card, r, now, rate) {
 }
 
 /* ------------------------------------------------------------ polling */
-
-const $ = (id) => document.getElementById(id);
 
 function showStatus(data, portalError) {
   const pill = $('collector-pill'), banner = $('banner');

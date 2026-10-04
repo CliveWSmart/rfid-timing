@@ -1,5 +1,5 @@
 <?php
-// JSON endpoint used by app.js.
+// JSON endpoint used by the page scripts.
 //   GET  api.php?a=poll   reader status + reads/sec + latest passes (called every second)
 //   POST api.php?a=cmd    {reader_id, op, args} -> forwarded to the collector
 declare(strict_types=1);
@@ -44,18 +44,9 @@ if ($action === 'poll' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     json_out($out);
 }
 
-if ($action === 'cmd' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-    // Same-origin only: a page on another site must not be able to change reader settings.
-    $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-    if ($origin !== '') {
-        $o = parse_url($origin);
-        $originHost = ($o['host'] ?? '') . (isset($o['port']) ? ':' . $o['port'] : '');
-        if ($originHost !== ($_SERVER['HTTP_HOST'] ?? '')) {
-            json_out(['ok' => false, 'error' => 'cross-origin request refused'], 403);
-        }
-    }
-    $in = json_decode(file_get_contents('php://input') ?: '', true);
-    if (!is_array($in) || !isset($in['reader_id'], $in['op']) || !is_int($in['reader_id'])
+if ($action === 'cmd') {
+    $in = post_json();
+    if (!isset($in['reader_id'], $in['op']) || !is_int($in['reader_id'])
             || !is_string($in['op']) || !in_array($in['op'], OPS, true)) {
         json_out(['ok' => false, 'error' => 'need reader_id (int) and op (' . implode('|', OPS) . ')'], 400);
     }
@@ -66,5 +57,8 @@ if ($action === 'cmd' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     json_out($res ?? ['ok' => false, 'error' => 'bad reply from collector'], $status);
 }
+
+// ---- events (Phase 3). All writes are POST + same-origin; times are UTC milliseconds.
+require __DIR__ . '/events_api.php';
 
 json_out(['ok' => false, 'error' => 'not found'], 404);

@@ -7,6 +7,10 @@ function collector_base(): string {
     return getenv('RFID_COLLECTOR') ?: 'http://127.0.0.1:8765';
 }
 
+// Must match SCHEMA_VERSION in collector.py. The collector owns the schema and upgrades the file
+// when it starts; the portal refuses to write to an older database.
+const SCHEMA_VERSION = 1;
+
 function db_path(): string {
     return getenv('RFID_DB') ?: __DIR__ . '/../data/rfid.db';
 }
@@ -28,6 +32,53 @@ function db(): PDO {
         $pdo->exec('PRAGMA query_only = ON');
     }
     return $pdo;
+}
+
+// Read-write connection for the portal's own data (events, participants, ...).
+// The collector writes raw_reads at the same time; WAL + busy_timeout lets both coexist.
+function db_rw(): PDO {
+    static $pdo = null;
+    if ($pdo === null) {
+        $path = db_path();
+        if (!is_file($path)) {
+            throw new RuntimeException('database not found (has the collector run yet?)');
+        }
+        $pdo = new PDO('sqlite:' . $path, null, null, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        ]);
+        $pdo->exec('PRAGMA busy_timeout = 5000');
+        $v = (int)$pdo->query('PRAGMA user_version')->fetchColumn();
+        if ($v < SCHEMA_VERSION) {
+            throw new RuntimeException('database needs upgrading: start the collector once (python3 collector.py run)');
+        }
+    }
+    return $pdo;
+}
+
+function now_ms(): int {
+    return (int)(microtime(true) * 1000);
+}
+
+// Parse the JSON body of a same-origin POST, or answer with an error and stop.
+// Same-origin only: a page on another site must not be able to change data or reader settings.
+function post_json(): array {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        json_out(['ok' => false, 'error' => 'POST required'], 405);
+    }
+    $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+    if ($origin !== '') {
+        $o = parse_url($origin);
+        $originHost = ($o['host'] ?? '') . (isset($o['port']) ? ':' . $o['port'] : '');
+        if ($originHost !== ($_SERVER['HTTP_HOST'] ?? '')) {
+            json_out(['ok' => false, 'error' => 'cross-origin request refused'], 403);
+        }
+    }
+    $in = json_decode(file_get_contents('php://input') ?: '', true);
+    if (!is_array($in)) {
+        json_out(['ok' => false, 'error' => 'body must be a JSON object'], 400);
+    }
+    return $in;
 }
 
 // Call the collector's JSON API. Returns [http_status, decoded_json_or_null];

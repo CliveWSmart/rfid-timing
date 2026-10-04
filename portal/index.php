@@ -8,8 +8,10 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<?php require __DIR__ . '/nav.php'; ?>
 <header>
   <h1>RFID Timing</h1>
+  <?php nav('index.php'); ?>
   <span id="collector-pill" class="pill">connecting…</span>
 </header>
 
@@ -33,6 +35,7 @@
     </div>
   </section>
 </main>
+<script src="common.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
