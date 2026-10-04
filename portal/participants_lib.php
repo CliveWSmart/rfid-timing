@@ -14,9 +14,30 @@ const CSV_COLUMNS = [
     'last' => ['lastname', 'surname', 'familyname', 'last'],
     'gender' => ['gender', 'sex'],
     'category' => ['category', 'agecategory', 'agegroup', 'cat'],
+    // Permanent tags the participant owns: the tag's EPC in hex. Several tags: separate with | (or ; or ,).
+    'tag' => ['tag', 'tags', 'epc', 'tagepc', 'permanenttag', 'permanenttags', 'permanentepc', 'rfid', 'rfidtag', 'chip'],
 ];
 
+// One cell of the tag column -> list of EPCs (upper-case hex, no spaces). Returns [epcs, errors].
+function parse_tag_cell(string $cell): array {
+    $epcs = [];
+    $errors = [];
+    foreach (preg_split('/[|;,\r\n]+/', $cell) as $part) {
+        $epc = strtoupper(preg_replace('/[\s:-]+/', '', $part));   // allow "E2 00 34 12" and "E2:00:34:12"
+        if ($epc === '') {
+            continue;
+        }
+        if (!preg_match('/^[0-9A-F]{2,62}$/', $epc) || strlen($epc) % 2) {
+            $errors[] = "tag \"" . trim($part) . "\" must be an EPC in hexadecimal (an even number of digits, up to 62)";
+        } elseif (!in_array($epc, $epcs, true)) {
+            $epcs[] = $epc;
+        }
+    }
+    return [$epcs, $errors];
+}
+
 // Validate one participant's fields. Returns [row, errors]; row is null when there are errors.
+// (Tags are handled separately by parse_tag_cell.)
 function check_participant(string $bibText, string $name, string $gender, string $category): array {
     $bibText = trim($bibText);
     $name = trim($name);
@@ -38,7 +59,7 @@ function check_participant(string $bibText, string $name, string $gender, string
     if ($errors) {
         return [null, $errors];
     }
-    return [['bib' => (int)$bibText, 'name' => $name, 'gender' => $g, 'category' => $category], []];
+    return [['bib' => (int)$bibText, 'name' => $name, 'gender' => $g, 'category' => $category, 'tags' => []], []];
 }
 
 // Excel sometimes saves every row as ONE quoted cell: "1,Thabo,Mokoena,M,Senior". A record with a
@@ -98,6 +119,7 @@ function parse_participants_csv(string $csv): array {
 
     $rows = [];
     $seen = [];          // bib => row number
+    $tagSeen = [];       // epc => row number
     $rowNo = 1;
     while (($rec = fgetcsv($fh, 0, $delim, '"', '')) !== false) {
         $rowNo++;
@@ -112,11 +134,28 @@ function parse_participants_csv(string $csv): array {
         $get = fn(string $f): string => isset($col[$f]) ? trim((string)($rec[$col[$f]] ?? '')) : '';
         $name = isset($col['name']) ? $get('name') : trim($get('first') . ' ' . $get('last'));
         [$row, $rowErrors] = check_participant($get('bib'), $name, $get('gender'), $get('category'));
+        [$tags, $tagErrors] = parse_tag_cell($get('tag'));
+        $rowErrors = array_merge($rowErrors, $tagErrors);
+        if ($row !== null && !$tagErrors) {
+            $row['tags'] = $tags;
+            foreach ($tags as $epc) {
+                if (isset($tagSeen[$epc])) {
+                    $rowErrors[] = "tag $epc is already used on row {$tagSeen[$epc]}";
+                    $row = null;
+                    break;
+                }
+            }
+        } else {
+            $row = null;
+        }
         if ($row !== null) {
             if (isset($seen[$row['bib']])) {
                 $rowErrors[] = "bib {$row['bib']} is already used on row {$seen[$row['bib']]}";
             } else {
                 $seen[$row['bib']] = $rowNo;
+                foreach ($row['tags'] as $epc) {
+                    $tagSeen[$epc] = $rowNo;
+                }
                 $rows[] = $row;
             }
         }

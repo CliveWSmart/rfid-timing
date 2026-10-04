@@ -104,3 +104,62 @@ function reader_is_timing(PDO $pdo, int $readerId): ?string {
     $name = $st->fetchColumn();
     return $name === false ? null : (string)$name;
 }
+
+// Replace an event's participant list with $rows (from parse_participants_csv) in one transaction, and
+// link the permanent tags the CSV lists. Tags linked with "Read tag" are untouched (links follow the bib,
+// so a re-import keeps them); links for bibs that are no longer in the list are dropped.
+// A tag in the CSV that is already linked to another bib in this event as an EVENT (hire) tag is refused:
+// unlink it first. If it is a permanent tag linked to another bib, the CSV wins and the tag moves.
+// Returns ['imported', 'tags_linked', 'tags_moved', 'dropped_links']. Throws LinkException on a conflict.
+function import_participants(PDO $pdo, int $eventId, array $rows): array {
+    $find = $pdo->prepare('SELECT et.bib, COALESCE(t.kind, \'event\') AS kind FROM event_tags et '
+                        . 'LEFT JOIN tags t ON t.epc = et.epc WHERE et.event_id = ? AND et.epc = ?');
+    foreach ($rows as $r) {
+        foreach ($r['tags'] as $epc) {
+            $find->execute([$eventId, $epc]);
+            $cur = $find->fetch();
+            if ($cur && (int)$cur['bib'] !== $r['bib'] && $cur['kind'] !== 'permanent') {
+                throw new LinkException("Tag $epc (bib {$r['bib']} in the file) is already linked to bib {$cur['bib']} as an event tag "
+                                      . 'in this event. Unlink it on the Participants page first.');
+            }
+        }
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare('DELETE FROM participants WHERE event_id = ?')->execute([$eventId]);
+        $ins = $pdo->prepare('INSERT INTO participants(event_id, bib, name, gender, category) VALUES(?,?,?,?,?)');
+        $reg = $pdo->prepare("INSERT INTO tags(epc, tid, kind, owner, created_ms) VALUES(?, NULL, 'permanent', ?, ?) "
+                           . "ON CONFLICT(epc) DO UPDATE SET kind = 'permanent', owner = excluded.owner");
+        $del = $pdo->prepare('DELETE FROM event_tags WHERE event_id = ? AND epc = ?');
+        $link = $pdo->prepare('INSERT INTO event_tags(event_id, epc, bib, linked_ms) VALUES(?,?,?,?)');
+        $linked = 0;
+        $moved = 0;
+        foreach ($rows as $r) {
+            $ins->execute([$eventId, $r['bib'], $r['name'], $r['gender'], $r['category']]);
+            foreach ($r['tags'] as $epc) {
+                $find->execute([$eventId, $epc]);
+                $cur = $find->fetch();
+                if ($cur && (int)$cur['bib'] === $r['bib']) {
+                    $reg->execute([$epc, $r['name'], now_ms()]);   // already linked here: just make sure it is marked permanent
+                    continue;
+                }
+                if ($cur) {
+                    $moved++;
+                    $del->execute([$eventId, $epc]);
+                }
+                $reg->execute([$epc, $r['name'], now_ms()]);
+                $link->execute([$eventId, $epc, $r['bib'], now_ms()]);
+                $linked++;
+            }
+        }
+        $drop = $pdo->prepare('DELETE FROM event_tags WHERE event_id = ? AND bib NOT IN (SELECT bib FROM participants WHERE event_id = ?)');
+        $drop->execute([$eventId, $eventId]);
+        $dropped = $drop->rowCount();
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+    return ['imported' => count($rows), 'tags_linked' => $linked, 'tags_moved' => $moved, 'dropped_links' => $dropped];
+}

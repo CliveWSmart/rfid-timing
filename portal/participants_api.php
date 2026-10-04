@@ -51,19 +51,12 @@ try {
             json_out(['ok' => false, 'error' => 'The file was not imported.', 'details' => array_slice($parsed['errors'], 0, 25),
                       'more' => max(0, count($parsed['errors']) - 25)], 400);
         }
-        // Replaces the event's whole list, atomically: a corrected file can simply be imported again.
-        $pdo->beginTransaction();
-        $pdo->prepare('DELETE FROM participants WHERE event_id = ?')->execute([$eventId]);
-        $ins = $pdo->prepare('INSERT INTO participants(event_id, bib, name, gender, category) VALUES(?,?,?,?,?)');
-        foreach ($parsed['rows'] as $r) {
-            $ins->execute([$eventId, $r['bib'], $r['name'], $r['gender'], $r['category']]);
+        try {
+            $r = import_participants($pdo, $eventId, $parsed['rows']);
+        } catch (LinkException $e) {
+            json_out(['ok' => false, 'error' => 'The file was not imported.', 'details' => [$e->getMessage()]], 400);
         }
-        // Tag links follow the bib, so they survive a re-import. Links to bibs no longer in the list are dropped.
-        $drop = $pdo->prepare('DELETE FROM event_tags WHERE event_id = ? AND bib NOT IN (SELECT bib FROM participants WHERE event_id = ?)');
-        $drop->execute([$eventId, $eventId]);
-        $dropped = $drop->rowCount();
-        $pdo->commit();
-        json_out(['ok' => true, 'imported' => count($parsed['rows']), 'dropped_links' => $dropped]);
+        json_out(['ok' => true] + $r);
     }
 
     if ($action === 'participant_add') {

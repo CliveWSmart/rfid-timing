@@ -18,8 +18,8 @@ function check(string $label, $actual, $expected): void {
 // ---- CSV parsing
 $r = parse_participants_csv("bib,name,gender,category\n1,Anna Smith,F,Senior\n2,\"Botha, Jan\",M,Vet 40\n");
 check('comma CSV', $r, ['rows' => [
-    ['bib' => 1, 'name' => 'Anna Smith', 'gender' => 'F', 'category' => 'Senior'],
-    ['bib' => 2, 'name' => 'Botha, Jan', 'gender' => 'M', 'category' => 'Vet 40']], 'errors' => []]);
+    ['bib' => 1, 'name' => 'Anna Smith', 'gender' => 'F', 'category' => 'Senior', 'tags' => []],
+    ['bib' => 2, 'name' => 'Botha, Jan', 'gender' => 'M', 'category' => 'Vet 40', 'tags' => []]], 'errors' => []]);
 
 $r = parse_participants_csv("Bib;Name;Gender;Age Category\r\n0012;Thandi Nkosi;female;U20\r\n13;Pieter;;\r\n");
 check('semicolon, CRLF, header case, leading zeros, long gender, blank gender',
@@ -50,8 +50,8 @@ $r = parse_participants_csv("bib,first_name,last_name,gender,category\n3,Sipho,D
 check('first_name + last_name joined', array_column($r['rows'], 'name'), ['Sipho Dlamini', 'Lerato']);
 $r = parse_participants_csv("\xEF\xBB\xBF\"bib,first_name,last_name,gender,category\"\r\n\"1,Thabo,Mokoena,M,Senior\"\r\n\"2,Annelie,van der Merwe,F,Veteran\"\r\n");
 check('whole-line-quoted rows', $r, ['rows' => [
-    ['bib' => 1, 'name' => 'Thabo Mokoena', 'gender' => 'M', 'category' => 'Senior'],
-    ['bib' => 2, 'name' => 'Annelie van der Merwe', 'gender' => 'F', 'category' => 'Veteran']], 'errors' => []]);
+    ['bib' => 1, 'name' => 'Thabo Mokoena', 'gender' => 'M', 'category' => 'Senior', 'tags' => []],
+    ['bib' => 2, 'name' => 'Annelie van der Merwe', 'gender' => 'F', 'category' => 'Veteran', 'tags' => []]], 'errors' => []]);
 $r = parse_participants_csv("\"bib;name\"\n\"5;Zoe Smith\"\n");
 check('whole-line-quoted with semicolons', array_column($r['rows'], 'name'), ['Zoe Smith']);
 $r = parse_participants_csv("name\nJust A Name\n");
@@ -60,8 +60,24 @@ check('empty file', parse_participants_csv('')['errors'], ['The file is empty.']
 check('header only', parse_participants_csv("bib,name\n")['errors'], ['The file has a header but no participants.']);
 check('invalid UTF-8', parse_participants_csv("bib,name\n1,Zo\xEB\n")['errors'], ['The file is not valid UTF-8 text.']);
 
+// ---- permanent tags in the CSV
+$r = parse_participants_csv("bib,name,tag\n1,Anna,e2 00 34 12 01 00 00 01\n2,Ben,\n3,Cara,E200341201000003|E200341201000004\n");
+check('tag column: spaces and lower case allowed', $r['rows'][0]['tags'], ['E200341201000001']);
+check('tag column: blank = no tag', $r['rows'][1]['tags'], []);
+check('tag column: several tags separated by |', $r['rows'][2]['tags'], ['E200341201000003', 'E200341201000004']);
+$r = parse_participants_csv("bib;name;permanent_tag\n1;Anna;E200341201000001\n");
+check('semicolon file, header alias permanent_tag', $r['rows'][0]['tags'], ['E200341201000001']);
+$r = parse_participants_csv("bib,name,EPC\n1,Anna,E200341201000001\n");
+check('header alias EPC', $r['rows'][0]['tags'], ['E200341201000001']);
+$r = parse_participants_csv("bib,name,tag\n1,Anna,ZZ12\n2,Ben,ABC\n");
+check('bad tags are reported per row', [count($r['rows']), count($r['errors']), str_contains($r['errors'][0], 'Row 2'), str_contains($r['errors'][1], 'Row 3')], [0, 2, true, true]);
+$r = parse_participants_csv("bib,name,tag\n1,Anna,E200341201000001\n2,Ben,E200341201000001\n");
+check('the same tag on two rows is refused', $r['errors'], ['Row 3: tag E200341201000001 is already used on row 2.']);
+$r = parse_participants_csv("bib,name\n1,Anna\n");
+check('no tag column at all is fine', $r['rows'][0]['tags'], []);
+
 // ---- single participant validation (used by the "add" form)
-check('check_participant ok', check_participant(' 7 ', ' Sam ', 'M', 'Open')[0], ['bib' => 7, 'name' => 'Sam', 'gender' => 'M', 'category' => 'Open']);
+check('check_participant ok', check_participant(' 7 ', ' Sam ', 'M', 'Open')[0], ['bib' => 7, 'name' => 'Sam', 'gender' => 'M', 'category' => 'Open', 'tags' => []]);
 check('check_participant errors', count(check_participant('7x', '', 'Q', str_repeat('x', 31))[1]), 4);
 
 // ---- tag linking (needs the database layout, which the collector owns: build it with the real code)
@@ -120,6 +136,36 @@ check('a reader timing a running event is flagged', reader_is_timing($pdo, 3), '
 check('a free reader is not', reader_is_timing($pdo, 2), null);
 $pdo->exec("UPDATE events SET end_ms = 2000 WHERE id = 1");
 check('after the event ends the reader is free', reader_is_timing($pdo, 3), null);
+
+// ---- CSV import with permanent tags (uses the same database)
+$pdo->exec("DELETE FROM event_tags; DELETE FROM tags; DELETE FROM participants;");
+$pdo->exec("INSERT INTO events(id, name) VALUES (3, 'Race C') ON CONFLICT DO NOTHING");
+$csv = "bib,name,tag\n1,Anna,E200341201000010\n2,Ben,\n3,Cara,E200341201000011|E200341201000012\n";
+$res = import_participants($pdo, 3, parse_participants_csv($csv)['rows']);
+check('import counts', $res, ['imported' => 3, 'tags_linked' => 3, 'tags_moved' => 0, 'dropped_links' => 0]);
+check('permanent tags linked to the right bibs', array_map(fn($t) => $t['bib'], event_tag_map($pdo, 3)),
+    ['E200341201000010' => 1, 'E200341201000011' => 3, 'E200341201000012' => 3]);
+check('registry marks them permanent with the owner', $pdo->query("SELECT kind, owner FROM tags WHERE epc = 'E200341201000011'")->fetch(), ['kind' => 'permanent', 'owner' => 'Cara']);
+
+$res = import_participants($pdo, 3, parse_participants_csv($csv)['rows']);
+check('importing the same file again changes nothing', [$res['tags_linked'], $res['tags_moved'], count(event_tag_map($pdo, 3))], [0, 0, 3]);
+
+link_tag($pdo, 3, 2, 'E200341201000099', 'E2003412AAAAAAAAAAAAAAAA', false);     // a hire tag from "Read tag"
+$res = import_participants($pdo, 3, parse_participants_csv($csv)['rows']);
+check('a hire tag linked with Read tag survives a re-import', isset(event_tag_map($pdo, 3)['E200341201000099']), true);
+
+$csv2 = "bib,name,tag\n1,Anna,\n2,Ben,\n3,Cara,E200341201000011\n4,Dan,E200341201000010\n";
+$res = import_participants($pdo, 3, parse_participants_csv($csv2)['rows']);
+check('a permanent tag listed for another bib moves (CSV wins)', [$res['tags_moved'], event_tag_map($pdo, 3)['E200341201000010']['bib']], [1, 4]);
+
+$csv3 = "bib,name,tag\n1,Anna,E200341201000099\n2,Ben,\n";
+$msg = throws(fn() => import_participants($pdo, 3, parse_participants_csv($csv3)['rows']));
+check('a CSV tag that is a hire tag on another bib is refused', str_contains($msg, 'already linked to bib 2 as an event tag'), true);
+check('...and nothing changed (the old list is intact)', $pdo->query('SELECT COUNT(*) FROM participants WHERE event_id = 3')->fetchColumn(), 4);
+
+$csv4 = "bib,name\n1,Anna\n2,Ben\n";    // bibs 3 and 4 disappear
+$res = import_participants($pdo, 3, parse_participants_csv($csv4)['rows']);
+check('links to bibs that left the list are dropped', [$res['dropped_links'], array_keys(event_tag_map($pdo, 3))], [3, ['E200341201000099']]);
 
 unset($pdo);
 foreach (['', '-wal', '-shm'] as $suffix) { @unlink($dbFile . $suffix); }

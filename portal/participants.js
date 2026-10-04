@@ -73,16 +73,20 @@ function renderImport() {
     const res = await save('participants_import', { event_id: state.eventId, csv: await readCsvFile(file.files[0]) });
     go.disabled = false;
     if (res) {
-      flash(`Imported ${res.imported} participants.` + (res.dropped_links ? ` ${res.dropped_links} tag link(s) were removed because their bibs are no longer in the list.` : ''), true);
+      flash(`Imported ${res.imported} participants.`
+        + (res.tags_linked ? ` ${res.tags_linked} permanent tag(s) linked${res.tags_moved ? ` (${res.tags_moved} moved from another bib)` : ''}.` : '')
+        + (res.dropped_links ? ` ${res.dropped_links} tag link(s) were removed because their bibs are no longer in the list.` : ''), true);
       file.value = ''; loadParticipants();
     }
   } }, 'Import (replaces the list)');
   return el('div', { class: 'panel' }, el('h3', {}, 'Import from CSV'),
     el('p', { class: 'muted small' },
       'The first row must be a header with the columns bib and name (or first_name and last_name); gender (M, F or X) and category are optional. ' +
-      'Comma or semicolon separated (Excel\'s "CSV" works). Importing replaces the whole list for this event. ' +
+      'Optional tag column (call it tag, epc or permanent_tag): the EPC of a tag the participant owns, in hex; several tags separated by |. ' +
+      'Those tags are linked as permanent tags. ' +
+      'Comma or semicolon separated (Excel\'s "CSV" works). Importing replaces the whole list for this event; tags you linked with Read tag stay linked to the same bib. ' +
       'If anything in the file is wrong, nothing is imported and you are told which rows to fix.'),
-    el('pre', { class: 'sample' }, 'bib,name,gender,category\n12,Anna Smith,F,Senior\n13,Jan Botha,M,Vet 40'),
+    el('pre', { class: 'sample' }, 'bib,name,gender,category,tag\n12,Anna Smith,F,Senior,E200341201000010\n13,Jan Botha,M,Vet 40,'),
     el('div', { class: 'status-line' }, file, go));
 }
 
