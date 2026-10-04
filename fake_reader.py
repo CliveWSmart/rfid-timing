@@ -37,6 +37,7 @@ class FakeReader:
         self.port = None
         self.t0 = time.monotonic()
         self._wlock = asyncio.Lock()  # a real reader never interleaves a reply inside a frame
+        self.drop = {}  # cmd -> number of upcoming commands to ignore completely (no effect, no reply)
         self.silent = False  # when True, ignore commands (to test health-check timeouts)
 
     async def start(self, host="127.0.0.1", port=0):
@@ -118,6 +119,9 @@ class FakeReader:
                         continue
                     cmd, data = raw[2], raw[3:-2]
                     self.received.append((cmd, data))
+                    if self.drop.get(cmd):
+                        self.drop[cmd] -= 1
+                        continue
                     if cmd in (0x28, 0x05, 0x06):
                         log.error("FORBIDDEN COMMAND 0x%02X RECEIVED", cmd)
                     if not self.silent:
@@ -162,9 +166,10 @@ async def main():
     ap.add_argument("--on", type=float, default=2)
     ap.add_argument("--off", type=float, default=5)
     ap.add_argument("--chaos", action="store_true")
+    ap.add_argument("--always", action="store_true", help="tags are permanently in the field")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO)
-    f = FakeReader(a.tags.split(","), a.rate, a.on, a.off, a.chaos)
+    f = FakeReader(a.tags.split(",") if a.tags else [], a.rate, a.on, a.off, a.chaos, a.always)
     await f.start(port=a.port)
     log.info("fake reader on 127.0.0.1:%d", f.port)
     await asyncio.Event().wait()

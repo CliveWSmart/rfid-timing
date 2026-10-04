@@ -4,6 +4,7 @@
 //   POST api.php?a=cmd    {reader_id, op, args} -> forwarded to the collector
 declare(strict_types=1);
 require __DIR__ . '/lib.php';
+require __DIR__ . '/tags_lib.php';
 
 const RATE_WINDOW_MS = 5000;   // reads/sec is averaged over this window
 const PASS_LIMIT = 50;
@@ -21,6 +22,7 @@ if ($action === 'poll' && $_SERVER['REQUEST_METHOD'] === 'GET') {
         'clock' => $status === 200 ? ($res['clock'] ?? null) : null,
         'rates' => new stdClass(),
         'passes' => [],
+        'event' => null,
         'db_error' => null,
     ];
     try {
@@ -32,10 +34,17 @@ if ($action === 'poll' && $_SERVER['REQUEST_METHOD'] === 'GET') {
             $rates[(string)$row['reader_id']] = round($row['n'] / (RATE_WINDOW_MS / 1000), 1);
         }
         $out['rates'] = (object)$rates;
+        // Name the people from the current event's tag links. Unlinked tags stay anonymous (EPC only).
+        $eventId = current_event_id($pdo);
+        $tagMap = $eventId === null ? [] : event_tag_map($pdo, $eventId);
+        if ($eventId !== null) {
+            $out['event'] = $pdo->query('SELECT id, name FROM events WHERE id = ' . $eventId)->fetch();
+        }
         $st = $pdo->query('SELECT reader_id, epc, first_ms, last_ms, read_count FROM passes '
                         . 'ORDER BY last_ms DESC LIMIT ' . PASS_LIMIT);
         foreach ($st as $row) {
-            $row['bib'] = epc_to_bib($row['epc']);
+            $row['bib'] = $tagMap[$row['epc']]['bib'] ?? null;
+            $row['name'] = $tagMap[$row['epc']]['name'] ?? null;
             $out['passes'][] = $row;
         }
     } catch (Throwable $e) {
@@ -54,6 +63,21 @@ if ($action === 'cmd') {
     [$status, $res] = collector('POST', '/readers/' . $in['reader_id'] . '/' . $in['op'], $args);
     if ($status === 0) {
         json_out(['ok' => false, 'error' => 'collector is not running'], 503);
+    }
+    if ($in['op'] === 'inventory' && !empty($res['ok']) && !empty($res['confirmed']['tags'])) {
+        // Test read: show who each tag is linked to (current event), instead of the collector's EPC-as-text guess.
+        try {
+            $pdo = db();
+            $eventId = current_event_id($pdo);
+            $tagMap = $eventId === null ? [] : event_tag_map($pdo, $eventId);
+        } catch (Throwable $e) {
+            $tagMap = [];
+        }
+        foreach ($res['confirmed']['tags'] as &$tag) {
+            $tag['bib'] = $tagMap[$tag['epc']]['bib'] ?? null;
+            $tag['name'] = $tagMap[$tag['epc']]['name'] ?? null;
+        }
+        unset($tag);
     }
     json_out($res ?? ['ok' => false, 'error' => 'bad reply from collector'], $status);
 }

@@ -9,7 +9,7 @@ function collector_base(): string {
 
 // Must match SCHEMA_VERSION in collector.py. The collector owns the schema and upgrades the file
 // when it starts; the portal refuses to write to an older database.
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 function db_path(): string {
     return getenv('RFID_DB') ?: __DIR__ . '/../data/rfid.db';
@@ -100,16 +100,6 @@ function collector(string $method, string $path, ?array $body = null, int $timeo
     }
     preg_match('#^HTTP/\S+ (\d{3})#', $http_response_header[0], $m);
     return [(int)($m[1] ?? 0), json_decode($raw, true)];
-}
-
-// EPC hex -> bib text. Tags carry the bib as ASCII, zero padded (spec 2.1).
-function epc_to_bib(string $epcHex): string {
-    $raw = @hex2bin($epcHex);
-    if ($raw === false) {
-        return '';
-    }
-    $raw = rtrim($raw, "\0");
-    return ($raw !== '' && preg_match('/^[\x20-\x7E]+$/', $raw)) ? $raw : '';
 }
 
 // Whole-number field from the request, with limits.

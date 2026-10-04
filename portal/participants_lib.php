@@ -1,5 +1,5 @@
 <?php
-// Participant CSV parsing and EPC -> bib mapping. Pure functions (no database, no output)
+// Participant CSV parsing. Pure functions (no database, no output)
 // so they can be tested from the command line: php tests/test_portal.php
 declare(strict_types=1);
 
@@ -129,20 +129,4 @@ function parse_participants_csv(string $csv): array {
         $errors[] = 'The file has a header but no participants.';
     }
     return ['rows' => $errors ? [] : $rows, 'errors' => $errors];
-}
-
-// A tag carries the bib as ASCII text, zero padded: EPC 3030303032000000 = "00002" = bib 2 (spec 2.1).
-// $overrides is [EPC hex => bib] from the tag_map table and wins over the convention.
-// Returns the bib number, or null if the tag can't be mapped.
-function bib_for_epc(string $epcHex, array $overrides = []): ?int {
-    $epcHex = strtoupper($epcHex);
-    if (isset($overrides[$epcHex])) {
-        return (int)$overrides[$epcHex];
-    }
-    $raw = @hex2bin($epcHex);
-    if ($raw === false) {
-        return null;
-    }
-    $text = rtrim($raw, "\0");
-    return preg_match('/^\d{1,6}$/', $text) && (int)$text >= 1 ? (int)$text : null;
 }

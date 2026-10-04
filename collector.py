@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS tag_map(epc TEXT PRIMARY KEY, tid TEXT, bib INTEGER);
 
 # Bump this when adding a migration to Db.migrate(). portal/lib.php has the same number
 # and refuses to write until the collector has upgraded the database.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def now_ms():
@@ -124,6 +124,28 @@ class Db:
                   PRIMARY KEY(timing_point_id, reader_id));
                 CREATE UNIQUE INDEX IF NOT EXISTS participants_event_bib ON participants(event_id, bib);
                 PRAGMA user_version = 1;
+                COMMIT;""")
+            except Exception:
+                self.con.execute("ROLLBACK") if self.con.in_transaction else None
+                raise
+        if v < 2:
+            try:
+                self.con.executescript("""
+                BEGIN;
+                -- Tag registry: every tag ever linked, keyed by EPC (what the readers report during a
+                -- race). tid is the chip's unique serial, kept to detect two tags sharing one EPC.
+                -- kind 'permanent' = bought by a participant (owner = their name when it was linked).
+                CREATE TABLE IF NOT EXISTS tags(
+                  epc TEXT PRIMARY KEY, tid TEXT,
+                  kind TEXT NOT NULL DEFAULT 'event' CHECK(kind IN ('event','permanent')),
+                  owner TEXT, created_ms INTEGER);
+                -- Which tag belongs to which bib in which event. Only linked tags count in results.
+                -- Linked by bib (not participants.id) so re-importing a corrected CSV keeps the links.
+                CREATE TABLE IF NOT EXISTS event_tags(
+                  event_id INTEGER NOT NULL, epc TEXT NOT NULL, bib INTEGER NOT NULL, linked_ms INTEGER,
+                  PRIMARY KEY(event_id, epc));
+                CREATE INDEX IF NOT EXISTS event_tags_bib ON event_tags(event_id, bib);
+                PRAGMA user_version = 2;
                 COMMIT;""")
             except Exception:
                 self.con.execute("ROLLBACK") if self.con.in_transaction else None
@@ -373,7 +395,8 @@ class Reader:
                     await rx  # raises the reason the stream ended
                     raise ConnectionError("receive loop ended")
                 try:
-                    await self.get_info()  # health check, also refreshes config
+                    await self.get_info()      # health check, also refreshes config
+                    await self.get_workmode()  # so the reported mode is never stale
                     misses = 0
                 except CommandTimeout:
                     misses += 1
@@ -436,7 +459,7 @@ class Reader:
 
     # ---- command side
 
-    async def command(self, cmd, data=b"", ok=(0,), timeout=COMMAND_TIMEOUT_S):
+    async def command(self, cmd, data=b"", ok=(0,), timeout=None):
         """Send one command and wait for its reply (one outstanding at a time).
         `ok` = status codes that count as success (inventory answers 0x01)."""
         frame = P.build_frame(cmd, data)  # refuses anything not allowed
@@ -447,7 +470,7 @@ class Reader:
             self._pending = (cmd, fut)
             try:
                 self._writer.write(frame)
-                reply = await asyncio.wait_for(fut, timeout)
+                reply = await asyncio.wait_for(fut, timeout or COMMAND_TIMEOUT_S)
             except asyncio.TimeoutError:
                 raise CommandTimeout(f"no reply to 0x{cmd:02X}") from None
             finally:
@@ -513,12 +536,21 @@ class Reader:
                 yield was_active
             finally:
                 if was_active:
-                    try:
-                        await self.command(P.CMD_SET_MODE, P.encode_workmode(P.READ_MODE_ACTIVE, wm))
-                        if (await self.get_workmode())["read_mode"] != P.READ_MODE_ACTIVE:
-                            log.error("reader %d: FAILED TO RESTORE ACTIVE MODE", self.id)
-                    except Exception:
-                        log.exception("reader %d: FAILED TO RESTORE ACTIVE MODE", self.id)
+                    await self._restore_active(wm)
+
+    async def _restore_active(self, wm, attempts=3):
+        """Put the reader back in active mode after a one-off command. A reader left in answer
+        mode reports nothing, so this retries and, if it still fails, raises loudly."""
+        for n in range(1, attempts + 1):
+            try:
+                await self.command(P.CMD_SET_MODE, P.encode_workmode(P.READ_MODE_ACTIVE, wm))
+                if (await self.get_workmode())["read_mode"] == P.READ_MODE_ACTIVE:
+                    return
+            except (ReaderError, ConnectionError) as e:
+                log.warning("reader %d: restoring active mode, attempt %d/%d failed: %s", self.id, n, attempts, e)
+        log.error("reader %d: COULD NOT RESTORE ACTIVE MODE, it is not collecting", self.id)
+        raise ReaderError(f"COULD NOT RESTORE ACTIVE MODE on reader {self.id}: it is NOT collecting. "
+                          "Switch it to active mode now.")
 
     async def _inventory(self):
         # 0xFB = "no tag"; not documented whether an empty field gives FB or
