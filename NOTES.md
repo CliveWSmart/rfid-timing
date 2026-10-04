@@ -1,6 +1,6 @@
 # NOTES
 
-Decisions and hardware learnings, so each phase starts with context. Spec: `SPEC_1.md` (the file is named SPEC_1.md, not SPEC.md).
+Decisions and hardware learnings, so each phase starts with context. Spec: `SPEC.md`.
 
 ## Phase 1 decisions (agreed 2026-10-04)
 
