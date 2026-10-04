@@ -14,6 +14,7 @@
 </header>
 
 <div id="banner" class="banner" hidden></div>
+<div id="clock-warning" class="banner warn" hidden></div>
 
 <main>
   <section>

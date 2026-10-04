@@ -96,6 +96,21 @@ class PassTests(unittest.TestCase):
         self.assertEqual(len(closed), 1)
 
 
+class ClockTests(unittest.TestCase):
+    def test_detects_backward_and_forward_steps_but_not_normal_drift(self):
+        wall, mono = [1_000_000], [0]
+        cw = C.ClockWatch(wall=lambda: wall[0], mono=lambda: mono[0])
+        wall[0] += 1005; mono[0] += 1000 * 1_000_000        # 5 ms jitter: fine
+        self.assertIsNone(cw.check())
+        wall[0] += 1000 - 2250; mono[0] += 1000 * 1_000_000  # wall jumped back 2.25 s
+        self.assertEqual(cw.check()["step_ms"], -2250)
+        wall[0] += 1000; mono[0] += 1000 * 1_000_000         # normal again
+        self.assertIsNone(cw.check())
+        wall[0] += 1000 + 3000; mono[0] += 1000 * 1_000_000  # forward 3 s
+        self.assertEqual(cw.check()["step_ms"], 3000)
+        self.assertEqual(cw.summary()["steps"], 2)
+
+
 class IntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -131,6 +146,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200)
         rd = j["readers"][0]
         self.assertTrue(rd["online"])
+        self.assertEqual(j["clock"], {"steps": 0, "last_step": None})
         self.assertEqual(rd["info"]["fw"], "2.50")
         self.assertEqual(rd["work_mode"]["mode"], "answer")
 

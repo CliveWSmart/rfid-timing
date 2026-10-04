@@ -18,6 +18,7 @@ if ($action === 'poll' && $_SERVER['REQUEST_METHOD'] === 'GET') {
         'now_ms' => (int)(microtime(true) * 1000),
         'collector_ok' => $status === 200 && !empty($res['ok']),
         'readers' => $status === 200 ? ($res['readers'] ?? []) : [],
+        'clock' => $status === 200 ? ($res['clock'] ?? null) : null,
         'rates' => new stdClass(),
         'passes' => [],
         'db_error' => null,

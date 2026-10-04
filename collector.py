@@ -210,6 +210,38 @@ class PassDetector:
         self.on_close(p)
 
 
+# -------------------------------------------------------------- clock watch
+
+class ClockWatch:
+    """Detects steps in the wall clock (NTP corrections, WSL2 clock sync, manual
+    changes). Every check() compares how far the wall clock moved with how far
+    the monotonic clock moved over the same interval; they should agree. A
+    difference means ts_utc_ms values around that moment may be off by that much.
+    Gradual slewing is not detected. Pass detection itself uses the monotonic
+    clock, so it is not affected.
+    """
+    THRESHOLD_MS = 200
+
+    def __init__(self, wall=now_ms, mono=time.monotonic_ns):
+        self.wall, self.mono = wall, mono
+        self.w0, self.m0 = wall(), mono()
+        self.steps = 0
+        self.last = None   # {"at_ms", "step_ms"}; step_ms < 0 = clock went backwards
+
+    def check(self):
+        w, m = self.wall(), self.mono()
+        step = (w - self.w0) - (m - self.m0) // 1_000_000
+        self.w0, self.m0 = w, m
+        if abs(step) < self.THRESHOLD_MS:
+            return None
+        self.steps += 1
+        self.last = {"at_ms": w, "step_ms": step}
+        return self.last
+
+    def summary(self):
+        return {"steps": self.steps, "last_step": self.last}
+
+
 # ---------------------------------------------------------------------- SSE
 
 class Hub:
@@ -523,6 +555,7 @@ class Collector:
         self.passes = PassDetector(pass_gap_ms, self.on_pass_closed)
         self.readers = {rid: Reader(rid, name, host, port, self)
                         for rid, name, host, port in reader_specs}
+        self.clock = ClockWatch()
         self._last_sse = {}  # (reader_id, epc) -> mono ns of last SSE read event
         self.server = None
 
@@ -555,12 +588,21 @@ class Collector:
             await asyncio.sleep(0.25)
             self.passes.sweep(time.monotonic_ns())
 
+    async def _clock_task(self):
+        while True:
+            await asyncio.sleep(1)
+            step = self.clock.check()
+            if step:
+                log.warning("WALL CLOCK STEPPED by %+d ms (step %d since start): timestamps around "
+                            "this moment may be wrong", step["step_ms"], self.clock.steps)
+                self.hub.publish({"type": "clock", **step, "steps": self.clock.steps})
+
     async def _console(self):
         """--watch: print the same events an SSE client would get."""
         q = self.hub.subscribe()
         while True:
             e = await q.get()
-            ms = e.get("ts_utc_ms") or e.get("last_ms") or now_ms()
+            ms = e.get("ts_utc_ms") or e.get("last_ms") or e.get("at_ms") or now_ms()
             t = datetime.fromtimestamp(ms / 1000)  # local time, same as the log
             if e["type"] == "read":
                 print(f'{t:%H:%M:%S.%f}'[:-3], f'R{e["reader_id"]} read  {e["epc"]} {e["bib"]!r}', flush=True)
@@ -568,6 +610,8 @@ class Collector:
                 dur = e["last_ms"] - e["first_ms"]
                 print(f'{t:%H:%M:%S.%f}'[:-3], f'R{e["reader_id"]} PASS  {e["epc"]} {e["bib"]!r} '
                       f'reads={e["read_count"]} span={dur}ms', flush=True)
+            elif e["type"] == "clock":
+                print(f'!! WALL CLOCK STEPPED {e["step_ms"]:+d} ms', flush=True)
             elif e["type"] == "status":
                 print(f'-- reader {e["id"]} {"ONLINE" if e["online"] else "OFFLINE"}', flush=True)
 
@@ -576,6 +620,7 @@ class Collector:
         log.info("session %s, readers %s", self.session_id, sorted(self.readers))
         tasks = [asyncio.create_task(r.run()) for r in self.readers.values()]
         tasks.append(asyncio.create_task(self._sweeper()))
+        tasks.append(asyncio.create_task(self._clock_task()))
         if self.watch:
             tasks.append(asyncio.create_task(self._console()))
         self.server = await asyncio.start_server(self._http, "127.0.0.1", self.api_port)
@@ -640,7 +685,8 @@ class Collector:
 
     async def _route(self, method, path, body):
         if method == "GET" and path == "/readers":
-            return 200, {"ok": True, "readers": [r.summary() for r in self.readers.values()]}
+            return 200, {"ok": True, "readers": [r.summary() for r in self.readers.values()],
+                         "clock": self.clock.summary()}
         m = self.ROUTE.match(path)
         if method != "POST" or not m:
             return 404, {"ok": False, "error": "not found"}

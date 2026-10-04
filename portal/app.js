@@ -206,6 +206,19 @@ function showStatus(data, portalError) {
   banner.textContent = text;
 }
 
+// The collector watches for wall-clock steps (NTP, WSL clock sync). Result times come from
+// the wall clock, so a step means timestamps around it may be wrong: warn loudly.
+function showClock(clock) {
+  const box = $('clock-warning');
+  if (!clock || !clock.steps) { box.hidden = true; return; }
+  const s = clock.last_step, secs = Math.abs(s.step_ms) / 1000;
+  box.textContent = `Clock warning: the system clock was stepped ${secs.toFixed(1)} s ` +
+    `${s.step_ms < 0 ? 'backwards' : 'forwards'} at ${timeFmt.format(new Date(s.at_ms))} ` +
+    `(${clock.steps} step${clock.steps > 1 ? 's' : ''} since the collector started). ` +
+    'Times recorded around then may be wrong. Check the time sync before relying on results.';
+  box.hidden = false;
+}
+
 let polling = false;
 async function poll() {
   if (polling) return;
@@ -213,6 +226,7 @@ async function poll() {
   try {
     const data = await api('poll');
     showStatus(data);
+    showClock(data.clock);
     renderReaders(data);
     renderPasses(data);
   } catch (e) {

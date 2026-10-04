@@ -25,6 +25,7 @@ section { margin-bottom: 28px; }
 .pill.bad { color: var(--bad); background: var(--bad-bg); border-color: transparent; }
 .pill.warn { color: var(--warn); background: var(--warn-bg); border-color: transparent; }
 .banner { margin: 12px 16px 0; padding: 10px 14px; border-radius: 8px; background: var(--bad-bg); color: var(--bad); }
+.banner.warn { background: var(--warn-bg); color: var(--warn); }
 
 .readers { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
