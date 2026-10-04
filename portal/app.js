@@ -181,17 +181,31 @@ function showStatus(data, portalError) {
   banner.textContent = text;
 }
 
-// The collector watches for wall-clock steps (NTP, WSL clock sync). Result times come from
-// the wall clock, so a step means timestamps around it may be wrong: warn loudly.
+// Clock health, from the collector: wall-clock steps (NTP, WSL clock sync) and whether the system clock is
+// synchronised with a time server. Race times are measured from the gun time on this same clock, so they stay
+// right unless the clock jumps; times of day and anything uploaded later depend on the clock being right.
 function showClock(clock) {
   const box = $('clock-warning');
-  if (!clock || !clock.steps) { box.hidden = true; return; }
-  const s = clock.last_step, secs = Math.abs(s.step_ms) / 1000;
-  box.textContent = `Clock warning: the system clock was stepped ${secs.toFixed(1)} s ` +
-    `${s.step_ms < 0 ? 'backwards' : 'forwards'} at ${timeFmt.format(new Date(s.at_ms))} ` +
-    `(${clock.steps} step${clock.steps > 1 ? 's' : ''} since the collector started). ` +
-    'Times recorded around then may be wrong. Check the time sync before relying on results.';
-  box.hidden = false;
+  const lines = [];
+  let level = 'info';
+  if (clock && clock.steps) {
+    const s = clock.last_step, secs = Math.abs(s.step_ms) / 1000;
+    lines.push(`Clock warning: the system clock was stepped ${secs.toFixed(1)} s ${s.step_ms < 0 ? 'backwards' : 'forwards'} at ` +
+      `${timeFmt.format(new Date(s.at_ms))} (${clock.steps} step${clock.steps > 1 ? 's' : ''} since the collector started). ` +
+      'Times recorded around then may be wrong. Check the time sync before relying on results.');
+    level = 'warn';
+  }
+  if (clock && clock.ntp === 'not_synced') {
+    lines.push('This computer\'s clock is not synchronised with a time server. Race times are measured on this same clock and stay ' +
+      'correct as long as it does not jump, but times of day (and anything uploaded later) may be wrong. Connect to the internet ' +
+      'and let the clock sync before the event if you can.');
+    level = 'warn';
+  } else if (clock && clock.ntp === 'unknown') {
+    lines.push('Clock sync status: unknown on this system (no timedatectl), so it cannot be checked here.');
+  }
+  box.hidden = !lines.length;
+  box.className = 'banner ' + level;
+  box.replaceChildren(...lines.map((l) => el('div', {}, l)));
 }
 
 let polling = false;

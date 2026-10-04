@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 
@@ -155,6 +156,26 @@ class ClockTests(unittest.TestCase):
         self.assertEqual(cw.summary()["steps"], 2)
 
 
+class NtpTests(unittest.TestCase):
+    def fake_run(self, stdout="", code=0, exc=None):
+        class R:
+            returncode, stdout_ = code, stdout
+        def run(cmd, **kw):
+            if exc:
+                raise exc
+            r = R(); r.returncode = code; r.stdout = stdout
+            return r
+        return run
+
+    def test_ntp_status(self):
+        self.assertEqual(C.ntp_status(self.fake_run("yes\n")), "synced")
+        self.assertEqual(C.ntp_status(self.fake_run("no\n")), "not_synced")
+        self.assertEqual(C.ntp_status(self.fake_run("maybe")), "unknown")
+        self.assertEqual(C.ntp_status(self.fake_run("", code=1)), "unknown")           # e.g. systemd not running
+        self.assertEqual(C.ntp_status(self.fake_run(exc=FileNotFoundError())), "unknown")   # no timedatectl
+        self.assertEqual(C.ntp_status(self.fake_run(exc=subprocess.TimeoutExpired("x", 5))), "unknown")
+
+
 class IntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -190,7 +211,8 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200)
         rd = j["readers"][0]
         self.assertTrue(rd["online"])
-        self.assertEqual(j["clock"], {"steps": 0, "last_step": None})
+        self.assertEqual(j["clock"], {"steps": 0, "last_step": None, "ntp": j["clock"]["ntp"]})
+        self.assertIn(j["clock"]["ntp"], ("synced", "not_synced", "unknown"))
         self.assertEqual(rd["info"]["fw"], "2.50")
         self.assertEqual(rd["work_mode"]["mode"], "answer")
 

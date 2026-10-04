@@ -27,6 +27,7 @@ import re
 import signal
 import socket
 import sqlite3
+import subprocess
 import sys
 import time
 import uuid
@@ -300,6 +301,20 @@ class ClockWatch:
 
     def summary(self):
         return {"steps": self.steps, "last_step": self.last}
+
+
+def ntp_status(run=subprocess.run):
+    """Is the system clock synchronised with a time server? 'synced', 'not_synced' or 'unknown'.
+    Uses systemd's timedatectl (Linux laptops, Raspberry Pi OS). Where it is missing or systemd is
+    not running (WSL, containers) the answer is 'unknown': we do not guess."""
+    try:
+        out = run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"],
+                  capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    if out.returncode != 0:
+        return "unknown"
+    return {"yes": "synced", "no": "not_synced"}.get(out.stdout.strip().lower(), "unknown")
 
 
 # ---------------------------------------------------------------------- SSE
@@ -626,6 +641,7 @@ class Collector:
         self.readers = {rid: Reader(rid, name, host, port, self)
                         for rid, name, host, port in reader_specs}
         self.clock = ClockWatch()
+        self.ntp = "unknown"          # see ntp_status(); refreshed every few minutes
         self._last_sse = {}  # (reader_id, epc) -> mono ns of last SSE read event
         self.server = None
 
@@ -657,6 +673,15 @@ class Collector:
         while True:
             await asyncio.sleep(0.25)
             self.passes.sweep(time.monotonic_ns())
+
+    async def _ntp_task(self):
+        """Check time-server sync now and every 5 minutes (at a venue with no internet it stays 'not_synced')."""
+        while True:
+            status = await asyncio.to_thread(ntp_status)
+            if status != self.ntp:
+                log.log(logging.WARNING if status == "not_synced" else logging.INFO, "clock sync with a time server: %s", status)
+            self.ntp = status
+            await asyncio.sleep(300)
 
     async def _clock_task(self):
         while True:
@@ -691,6 +716,7 @@ class Collector:
         tasks = [asyncio.create_task(r.run()) for r in self.readers.values()]
         tasks.append(asyncio.create_task(self._sweeper()))
         tasks.append(asyncio.create_task(self._clock_task()))
+        tasks.append(asyncio.create_task(self._ntp_task()))
         if self.watch:
             tasks.append(asyncio.create_task(self._console()))
         self.server = await asyncio.start_server(self._http, "127.0.0.1", self.api_port)
@@ -756,7 +782,7 @@ class Collector:
     async def _route(self, method, path, body):
         if method == "GET" and path == "/readers":
             return 200, {"ok": True, "readers": [r.summary() for r in self.readers.values()],
-                         "clock": self.clock.summary()}
+                         "clock": {**self.clock.summary(), "ntp": self.ntp}}
         m = self.ROUTE.match(path)
         if method != "POST" or not m:
             return 404, {"ok": False, "error": "not found"}
