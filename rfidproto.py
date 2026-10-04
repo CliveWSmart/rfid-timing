@@ -1,6 +1,6 @@
 """UHFReader18-family wire protocol: framing, CRC, stream parser, decoders.
 
-Pure functions, no I/O. Everything here follows SPEC_1.md section 2 (verified
+Pure functions, no I/O. Everything here follows SPEC.md section 2 (verified
 against the real readers). Nothing is guessed: if a layout isn't in the spec it
 isn't in this file.
 
