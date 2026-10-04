@@ -28,7 +28,8 @@ Decisions and hardware learnings, so each phase starts with context. Spec: `SPEC
 - **Test read** = `inventory {"tid":true}`: briefly pauses collection on that reader (about 1-3 s), shows EPC, bib and TID, restores active mode. The mode switch to answer asks for confirmation because nothing is timed in answer mode.
 - **No names yet** (participants are Phase 3): the live table shows bib (EPC decoded as ASCII) and EPC.
 - **Not in Phase 2:** reader edit screen (name/IP/port/timing point/enabled) -> Phase 3; beeper on/off toggle (ModeState bit2 unverified); "baseline work mode" button (API supports `{"baseline":true}` but the UI doesn't expose it).
-- Tested in headless Chromium against the fake reader (clicks, confirmed values, Test read, offline card). Not yet tried against the real readers.
+- Tested in headless Chromium against the fake reader (clicks, confirmed values, Test read, offline card), then **confirmed on the real readers by Clive (2026-10-04)**: all three cards live, tags recorded from all three readers, Test read (including TID) and mode changes work.
+- Ports 8080 and 8090 were taken on Clive's machine (Windows side). The portal can use any free port, e.g. `php -S 127.0.0.1:8181`. The collector API stays on 8765.
 
 ## Open / unverified (needs hardware)
 
@@ -51,3 +52,4 @@ Decisions and hardware learnings, so each phase starts with context. Spec: `SPEC
 - Inventory (0x01) reply status is `01` (finished), as in the spec example. What an empty field returns is still unverified (code treats FB or an empty list as no tags).
 - Active pushes can arrive right before a command reply on the same socket (seen when switching to answer mode), which the parser handles.
 - TagTime read back as 02 in answer mode right after we sent 00, and as 00 in active mode. Seems cosmetic (no effect on TCP output) but it means TagTime is not a reliable value to compare.
+- **Reader power is now 15 dBm** on all three readers (Clive lowered it after the Phase 2 check; the spec baseline was 30 dBm). Re-check this when setting up for an event, and measure read range at the finish before deciding the final level.
