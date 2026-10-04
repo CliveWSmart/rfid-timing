@@ -60,5 +60,6 @@ if ($action === 'cmd') {
 
 // ---- events (Phase 3). All writes are POST + same-origin; times are UTC milliseconds.
 require __DIR__ . '/events_api.php';
+require __DIR__ . '/participants_api.php';
 
 json_out(['ok' => false, 'error' => 'not found'], 404);

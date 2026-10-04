@@ -112,6 +112,15 @@ function epc_to_bib(string $epcHex): string {
     return ($raw !== '' && preg_match('/^[\x20-\x7E]+$/', $raw)) ? $raw : '';
 }
 
+// Whole-number field from the request, with limits.
+function int_field(array $in, string $key, int $lo, int $hi): int {
+    $v = $in[$key] ?? null;
+    if (!is_int($v) || $v < $lo || $v > $hi) {
+        json_out(['ok' => false, 'error' => "$key must be a whole number $lo..$hi"], 400);
+    }
+    return $v;
+}
+
 function json_out($data, int $status = 200): never {
     http_response_code($status);
     header('Content-Type: application/json');

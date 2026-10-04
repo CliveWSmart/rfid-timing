@@ -80,3 +80,9 @@ button.danger { color: var(--bad); }
 .flash { margin: 8px 0; padding: 8px 12px; border-radius: 6px; font-size: 14px; }
 .flash.ok { background: var(--ok-bg); color: var(--ok); }
 .flash.bad { background: var(--bad-bg); color: var(--bad); }
+.sample { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; font-size: 13px; overflow-x: auto; }
+.status-line input[type=text] { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; }
+.status-line select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; }
+.panel .table-wrap { margin-top: 8px; }
+.status-line input.narrow { width: 90px; }
+.status-line input.wide { width: 260px; }

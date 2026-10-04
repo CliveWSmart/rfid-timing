@@ -8,15 +8,6 @@ if (!in_array($action, EVENT_ACTIONS, true)) {
     return;
 }
 
-// Whole-number field from the request, with limits.
-function int_field(array $in, string $key, int $lo, int $hi): int {
-    $v = $in[$key] ?? null;
-    if (!is_int($v) || $v < $lo || $v > $hi) {
-        json_out(['ok' => false, 'error' => "$key must be a whole number $lo..$hi"], 400);
-    }
-    return $v;
-}
-
 function load_events(PDO $pdo): array {
     $events = $pdo->query('SELECT id, name, date, gun_ms, end_ms, pass_gap_ms, min_time_ms, merge_window_ms '
                         . 'FROM events ORDER BY id DESC')->fetchAll();

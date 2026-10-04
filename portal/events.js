@@ -35,7 +35,11 @@ async function load(selectId) {
   }
   if (selectId !== undefined) state.selected = selectId;
   const hash = Number((location.hash.match(/event=(\d+)/) || [])[1]);
-  if (state.selected === null) state.selected = state.events.find((e) => e.id === hash)?.id ?? state.events[0]?.id ?? 'new';
+  let remembered = NaN;
+  try { remembered = Number(localStorage.getItem('rfid.eventId')); } catch (e) { /* storage can be blocked */ }
+  if (state.selected === null) {
+    state.selected = state.events.find((e) => e.id === hash)?.id ?? state.events.find((e) => e.id === remembered)?.id ?? state.events[0]?.id ?? 'new';
+  }
   if (state.selected !== 'new' && !state.events.some((e) => e.id === state.selected)) state.selected = state.events[0]?.id ?? 'new';
   renderSelect();
   renderEditor();
@@ -157,6 +161,7 @@ function renderTimingPoints(ev) {
 $('event-select').addEventListener('change', (e) => {
   state.selected = e.target.value === 'new' ? 'new' : Number(e.target.value);
   location.hash = state.selected === 'new' ? '' : 'event=' + state.selected;
+  if (state.selected !== 'new') { try { localStorage.setItem('rfid.eventId', String(state.selected)); } catch (err) { /* ignore */ } }
   flash('');
   renderEditor();
 });
