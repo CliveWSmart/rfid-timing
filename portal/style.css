@@ -36,7 +36,7 @@ section { margin-bottom: 28px; }
 .stats dt { color: var(--muted); } .stats dd { margin: 0; }
 .row { display: flex; align-items: center; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
 .row label { width: 74px; color: var(--muted); font-size: 13px; }
-.row input[type=range] { flex: 1; min-width: 100px; }
+.row input[type=range] { flex: 1; min-width: 50px; }
 .row input[type=number], .row select { width: 80px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; }
 .row select { width: auto; }
 .readout { width: 5em; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
