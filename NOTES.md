@@ -1,0 +1,34 @@
+# NOTES
+
+Decisions and hardware learnings, so each phase starts with context. Spec: `SPEC_1.md` (the file is named SPEC_1.md, not SPEC.md).
+
+## Phase 1 decisions (agreed 2026-10-04)
+
+- **Stack:** Python 3.11+ standard library only (dev box: 3.12.3). No pip.
+- **Files:** `rfidproto.py` (framing, CRC, parser, decoders, command allow-list), `collector.py` (everything else), `fake_reader.py` (simulator), `test_rfid.py` (unittest), `rfid.py` (original probe tool, untouched).
+- **Active mode is NOT switched on automatically.** The collector only reads and reports the mode on connect. Use `--activate` or `POST /readers/{id}/mode {"mode":"active"}`. Both read back and report the confirmed value. Mode change keeps the other 5 work-mode bytes as the reader reports them (so beeper bit etc. is preserved); only ReadMode changes.
+- **Readers** are seeded into the `readers` table (ids 1-3, 192.168.1.3-5:6000) only if missing. The reader list is read at startup; editing the table needs a collector restart. `--readers 3` limits which run; `--reader ID=HOST:PORT` overrides (used for the fake reader).
+- **Events/outbox not in Phase 1.** `passes.event_id` is NULL, pass gap is 3000 ms (`--pass-gap-ms`). Passes keep first/last/count so first/last/midpoint can be chosen later. No outbox table until Phase 4; `synced` columns exist.
+- **API in Phase 1:** `GET /readers`, `GET /stream` (SSE), `POST /readers/{id}/power|frequency|scantime|mode|beep`. Deferred to Phase 2: `inventory`, `read-tid`, beeper on/off (ModeState bit2 unverified).
+- **SSE:** raw-read events throttled to 1 per reader+EPC per 250 ms. Passes and status are never throttled.
+- **Durability:** each raw read is its own SQLite transaction (WAL, synchronous=NORMAL), then appended to `data/reads-YYYY-MM-DD.csv` (UTC date) and flushed. Passes are inserted when they *close* (gap expired); on clean shutdown open passes are flushed. If the collector is killed, up to one gap's worth of open passes is not in `passes`, but the raw reads are, and passes can be rebuilt from them.
+- **Keep the DB on the Linux filesystem** (e.g. `~/projects/...`), not `/mnt/c/...`. SQLite WAL over the 9p mount is slow and unreliable.
+- **Local API hardening:** binds 127.0.0.1 only, rejects non-localhost Host headers, and POSTs must be `Content-Type: application/json` (stops drive-by web pages). There is no CORS, so a browser page on another origin can't call it. For Phase 2, PHP should call the API server-side, or we revisit this.
+- **Hardware safety is in code:** `rfidproto.build_frame` only builds commands in `SENDABLE` (0x21, 0x22, 0x25, 0x2F, 0x33, 0x35, 0x36) and refuses 0x28/0x05/0x06 explicitly. Address is always 0x00. A test asserts none of the forbidden commands reach the (fake) reader.
+- **Parser:** frame length = Len+1, CRC checked, bad CRC drops one byte and resyncs. Plus a plausibility check (Adr must be 0x00, Status must be one of the spec 2.3 codes) so a junk byte can't make the parser wait for up to 256 bytes and swallow good frames. This was found by a failing test. Consequence: a reply with a status code outside the 2.3 table would be discarded and show up as "bytes discarded" in the log.
+- **Reconnect:** backoff 1, 2, 5, 10 s then every 10 s. Health check = 0x21 every 10 s; 3 missed replies drops the connection.
+
+## Open / unverified (needs hardware)
+
+- **Beep (0x33) parameter values.** Spec gives the fields (ActiveT, SilentT, Times) but not units. `POST /beep` sends `01 01 01` as a guess at "short beep, once". Check on the real reader and adjust.
+- Whether the three readers are in answer or active mode right now. The collector reports it on connect.
+- Single-client limit on the 3onedata module (spec section 10): the collector must be the only client. Close any other tool (e.g. `rfid.py`, serial/TCP utilities) before running it.
+- Reply frames with Len < 5 have never been seen, so the parser treats them as junk.
+
+## Hardware learnings
+
+- **2026-10-04, first real run.** Readers 1, 2, 3 all connect, fw 2.50, 30 dBm, channels 31-46 (SA band already set), already in active mode. The single-client limit held (collector was the only client).
+- **Reader 1 had a different work mode** from 2 and 3: ModeState 0, MemInven 1, WordNum 1 (vs 2, 4, 4). With ModeState bit1 = 0 it beeped on tags but sent nothing to TCP. Fixed with `POST /readers/1/mode {"mode":"active","baseline":true}`, which sends the spec 2.6 known-good bytes `01 02 04 02 04 00` and reads back. Reader 1 then produced reads. Use `baseline` on any reader that beeps but sends nothing.
+- Reader 3 had TagTime 2, readers 1 and 2 had 0; no effect on TCP output (spec 2.6).
+- Readers placed close together hear each other's tags. Needs physical separation or lower power for a real event.
+- Stored data check on Reader 3: raw_reads 12 = CSV 12 rows = sum of pass read counts (9 + 3).
