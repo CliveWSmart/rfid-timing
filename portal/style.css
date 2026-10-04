@@ -90,3 +90,7 @@ button.danger { color: var(--bad); }
 .small-btn { padding: 0 6px; font-size: 12px; line-height: 1.5; }
 .panel h3.sub { margin-top: 16px; }
 .dim { color: var(--muted); }
+a.button { padding: 4px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--ink); text-decoration: none; }
+a.button:hover { border-color: var(--accent); }
+td.time { font-weight: 600; }
+.warn-text { color: var(--warn); }
