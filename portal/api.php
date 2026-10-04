@@ -34,6 +34,11 @@ if ($action === 'poll' && $_SERVER['REQUEST_METHOD'] === 'GET') {
             $rates[(string)$row['reader_id']] = round($row['n'] / (RATE_WINDOW_MS / 1000), 1);
         }
         $out['rates'] = (object)$rates;
+        $names = $pdo->query('SELECT id, name FROM readers')->fetchAll(PDO::FETCH_KEY_PAIR);
+        foreach ($out['readers'] as &$rd) {
+            $rd['name'] = $names[$rd['id']] ?? $rd['name'];
+        }
+        unset($rd);
         // Name the people from the current event's tag links. Unlinked tags stay anonymous (EPC only).
         $eventId = current_event_id($pdo);
         $tagMap = $eventId === null ? [] : event_tag_map($pdo, $eventId);
@@ -86,5 +91,6 @@ if ($action === 'cmd') {
 require __DIR__ . '/events_api.php';
 require __DIR__ . '/participants_api.php';
 require __DIR__ . '/results_api.php';
+require __DIR__ . '/readers_api.php';
 
 json_out(['ok' => false, 'error' => 'not found'], 404);

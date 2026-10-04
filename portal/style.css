@@ -94,3 +94,6 @@ a.button { padding: 4px 12px; border-radius: 6px; border: 1px solid var(--line);
 a.button:hover { border-color: var(--accent); }
 td.time { font-weight: 600; }
 .warn-text { color: var(--warn); }
+.status-line input.narrow-ip, td input.narrow-ip { width: 130px; }
+td input[type=text] { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; }
+td input.narrow { width: 70px; }
