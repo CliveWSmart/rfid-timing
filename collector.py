@@ -79,6 +79,11 @@ CREATE TABLE IF NOT EXISTS tag_map(epc TEXT PRIMARY KEY, tid TEXT, bib INTEGER);
 """
 
 
+# Bump this when adding a migration to Db.migrate(). portal/lib.php has the same number
+# and refuses to write until the collector has upgraded the database.
+SCHEMA_VERSION = 1
+
+
 def now_ms():
     return time.time_ns() // 1_000_000
 
@@ -96,6 +101,33 @@ class Db:
         self.con.execute("PRAGMA synchronous=NORMAL")
         self.con.execute("PRAGMA busy_timeout=5000")  # PHP may hold a lock briefly
         self.con.executescript(SCHEMA)
+        self.migrate()
+
+    def migrate(self):
+        """Upgrade an existing database in place. SCHEMA above is version 0; each
+        step is additive (no data is dropped or rewritten) and runs in a transaction."""
+        v = self.con.execute("PRAGMA user_version").fetchone()[0]
+        if v > SCHEMA_VERSION:
+            raise RuntimeError(f"database is version {v}, this collector only knows {SCHEMA_VERSION}")
+        if v < 1:
+            try:
+                self.con.executescript("""
+                BEGIN;
+                -- Phase 3: events can be closed, and the 3 readers at a finish are merged
+                -- into one crossing within merge_window_ms (earliest first read wins).
+                ALTER TABLE events ADD COLUMN end_ms INTEGER;
+                ALTER TABLE events ADD COLUMN merge_window_ms INTEGER DEFAULT 5000;
+                -- A timing point can have several readers (finish = left + right + overhead).
+                -- timing_points.reader_id from the v0 schema is no longer used.
+                CREATE TABLE IF NOT EXISTS timing_point_readers(
+                  timing_point_id INTEGER NOT NULL, reader_id INTEGER NOT NULL,
+                  PRIMARY KEY(timing_point_id, reader_id));
+                CREATE UNIQUE INDEX IF NOT EXISTS participants_event_bib ON participants(event_id, bib);
+                PRAGMA user_version = 1;
+                COMMIT;""")
+            except Exception:
+                self.con.execute("ROLLBACK") if self.con.in_transaction else None
+                raise
 
     def seed_readers(self):
         for rid, name, ip, port in DEFAULT_READERS:
@@ -112,6 +144,12 @@ class Db:
     def enabled_readers(self):
         return [(r["id"], r["name"], r["ip"], r["port"]) for r in
                 self.con.execute("SELECT id,name,ip,port FROM readers WHERE enabled=1 ORDER BY id")]
+
+    def latest_event_pass_gap(self):
+        """pass_gap_ms of the most recently created event, or None."""
+        r = self.con.execute("SELECT pass_gap_ms FROM events WHERE pass_gap_ms IS NOT NULL "
+                             "ORDER BY id DESC LIMIT 1").fetchone()
+        return r[0] if r else None
 
     def start_session(self, sid):
         self.con.execute("INSERT INTO sessions(id,started_at,laptop_id) VALUES(?,?,?)",
@@ -792,7 +830,13 @@ def parse_reader_override(s):
 
 async def amain(args):
     # Reader list: --reader overrides (used with the fake reader) or the DB.
-    c = Collector(args.data_dir, [], args.activate, args.watch, args.api_port, args.pass_gap_ms)
+    c = Collector(args.data_dir, [], args.activate, args.watch, args.api_port, DEFAULT_PASS_GAP_MS)
+    # Pass gap: --pass-gap-ms wins, else the latest event's setting, else the default.
+    event_gap = c.db.latest_event_pass_gap()
+    gap = args.pass_gap_ms or event_gap or DEFAULT_PASS_GAP_MS
+    c.passes.gap_ns = gap * 1_000_000
+    log.info("pass gap %d ms (%s)", gap, "command line" if args.pass_gap_ms else
+             "latest event" if event_gap else "default")
     if args.reader:
         for rid, host, port in args.reader:
             c.db.upsert_reader(rid, host, port)
@@ -829,7 +873,8 @@ def main():
                    help="override/define a reader: ID=HOST:PORT (repeatable; used for the fake reader)")
     r.add_argument("--activate", action="store_true", help="switch readers to active mode (with readback)")
     r.add_argument("--watch", action="store_true", help="print reads and passes to the console")
-    r.add_argument("--pass-gap-ms", type=int, default=DEFAULT_PASS_GAP_MS)
+    r.add_argument("--pass-gap-ms", type=int, default=None,
+                   help=f"default: the latest event's setting, else {DEFAULT_PASS_GAP_MS}")
     r.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     setup_logging(args.log_dir, args.verbose)

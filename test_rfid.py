@@ -96,6 +96,48 @@ class PassTests(unittest.TestCase):
         self.assertEqual(len(closed), 1)
 
 
+class MigrationTests(unittest.TestCase):
+    def cols(self, con, table):
+        return [r[1] for r in con.execute(f"PRAGMA table_info({table})")]
+
+    def test_fresh_database_is_current_and_reopen_is_safe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "x.db")
+            db = C.Db(path)
+            self.assertEqual(db.con.execute("PRAGMA user_version").fetchone()[0], C.SCHEMA_VERSION)
+            self.assertIn("merge_window_ms", self.cols(db.con, "events"))
+            self.assertIn("timing_point_readers", [r[0] for r in db.con.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")])
+            db.con.close()
+            C.Db(path).con.close()          # second open must not fail (no duplicate ALTER)
+
+    def test_old_v0_database_keeps_its_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "old.db")
+            old = sqlite3.connect(path)
+            old.executescript(C.SCHEMA)     # the version-0 layout, as Phase 1/2 created it
+            old.execute("INSERT INTO raw_reads(id,session_id,reader_id,epc,ts_utc_ms,mono_ns) VALUES('a','s',1,'AA',1,1)")
+            old.execute("INSERT INTO events(id,name,pass_gap_ms) VALUES(7,'Parkrun',2500)")
+            old.commit(); old.close()
+            db = C.Db(path)
+            self.assertEqual(db.con.execute("SELECT COUNT(*) FROM raw_reads").fetchone()[0], 1)
+            ev = db.con.execute("SELECT name, pass_gap_ms, merge_window_ms, end_ms FROM events").fetchone()
+            self.assertEqual(tuple(ev), ("Parkrun", 2500, 5000, None))
+            self.assertEqual(db.latest_event_pass_gap(), 2500)
+            with self.assertRaises(sqlite3.IntegrityError):   # one participant per bib per event
+                db.con.execute("INSERT INTO participants(event_id,bib,name) VALUES(7,1,'A')")
+                db.con.execute("INSERT INTO participants(event_id,bib,name) VALUES(7,1,'B')")
+
+    def test_newer_database_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "new.db")
+            con = sqlite3.connect(path)
+            con.execute(f"PRAGMA user_version = {C.SCHEMA_VERSION + 1}")
+            con.close()
+            with self.assertRaises(RuntimeError):
+                C.Db(path)
+
+
 class ClockTests(unittest.TestCase):
     def test_detects_backward_and_forward_steps_but_not_normal_drift(self):
         wall, mono = [1_000_000], [0]
