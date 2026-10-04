@@ -24,7 +24,8 @@ function renderFinished(r) {
     el('td', {}, f.name), el('td', {}, f.gender), el('td', {}, f.category),
     el('td', { class: 'mono time' }, f.time),
     el('td', { class: 'mono dim' }, clockTime(f.crossing_ms)),
-    el('td', { class: f.readers.length < total ? 'warn-text' : 'dim', title: f.readers.map((id) => readerNames.get(id) || 'Reader ' + id).join(', ') },
+    // One antenna is enough (a runner on the far left may miss the others), so fewer readers is not a warning.
+    el('td', { class: 'dim', title: f.readers.map((id) => readerNames.get(id) || 'Reader ' + id).join(', ') },
       `${f.readers.length} of ${total}`),
     el('td', { class: 'dim' }, [f.extra_crossings ? `+${f.extra_crossings} more crossing(s)` : '', f.too_early ? `${f.too_early} too early` : ''].filter(Boolean).join(', '))));
   return el('div', { class: 'panel' }, el('h3', {}, `Results (${r.finished.length} of ${r.participants} finished)`),
