@@ -92,9 +92,9 @@ function buildCard(r) {
       (c.tags.length ? `${c.tags.length} tag(s) found.` : 'No tag in the field.') +
       (c.mode_restored ? ` Mode restored to ${c.mode_restored}.` : ''));
     if (c && c.tags.length) {
-      const t = el('table', { class: 'test-table' }, el('tr', {}, el('th', {}, 'Bib'), el('th', {}, 'EPC'), el('th', {}, 'TID')));
+      const t = el('table', { class: 'test-table' }, el('tr', {}, el('th', {}, 'Participant'), el('th', {}, 'EPC'), el('th', {}, 'TID')));
       for (const tag of c.tags) {
-        t.append(el('tr', {}, el('td', {}, tag.bib || '?'), el('td', { class: 'mono' }, tag.epc),
+        t.append(el('tr', {}, el('td', {}, tag.name ? `${tag.bib} ${tag.name}` : 'not linked'), el('td', { class: 'mono' }, tag.epc),
           el('td', { class: 'mono' }, tag.tid || tag.tid_error || '')));
       }
       tests.append(t);
@@ -229,15 +229,17 @@ function renderReaders(data) {
 // Pass time is the first read of the run (the spec's default); span = first to last read.
 function renderPasses(data) {
   const names = new Map(data.readers.map((r) => [r.id, r.name]));
+  $('event-name').textContent = data.event ? data.event.name : 'the current event (none yet)';
   const body = $('passes').tBodies[0];
   if (!data.passes.length) {
-    body.replaceChildren(el('tr', {}, el('td', { colspan: 6, class: 'muted' }, 'No passes yet.')));
+    body.replaceChildren(el('tr', {}, el('td', { colspan: 7, class: 'muted' }, 'No passes yet.')));
     return;
   }
   body.replaceChildren(...data.passes.map((p) => el('tr', {},
     el('td', { class: 'mono' }, timeFmt.format(new Date(p.first_ms))),
     el('td', {}, names.get(p.reader_id) || 'Reader ' + p.reader_id),
-    el('td', {}, p.bib || '?'),
+    el('td', { class: 'num' }, p.bib === null ? '—' : String(p.bib)),
+    el('td', { class: p.name ? '' : 'dim' }, p.name || 'not linked to a participant'),
     el('td', { class: 'mono' }, p.epc),
     el('td', { class: 'num' }, String(p.read_count)),
     // max(0, ..): a wall-clock step during a pass can make last < first

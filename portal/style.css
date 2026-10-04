@@ -86,3 +86,7 @@ button.danger { color: var(--bad); }
 .panel .table-wrap { margin-top: 8px; }
 .status-line input.narrow { width: 90px; }
 .status-line input.wide { width: 260px; }
+.tagline { display: flex; align-items: center; gap: 6px; font-family: ui-monospace, monospace; font-size: 12px; }
+.small-btn { padding: 0 6px; font-size: 12px; line-height: 1.5; }
+.panel h3.sub { margin-top: 16px; }
+.dim { color: var(--muted); }

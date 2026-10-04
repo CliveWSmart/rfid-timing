@@ -26,11 +26,11 @@
 
   <section>
     <h2>Live passes</h2>
-    <p class="muted small">Latest 50 passes, newest first. A pass is one run of reads of a tag at one reader (gap 3 s). Times are Africa/Johannesburg.</p>
+    <p class="muted small">Latest 50 passes, newest first. A pass is one run of reads of a tag at one reader. Names come from the tags linked in <strong id="event-name">the current event</strong>; a tag that is not linked shows only its EPC. Times are Africa/Johannesburg.</p>
     <div class="table-wrap">
       <table id="passes">
-        <thead><tr><th>Time</th><th>Reader</th><th>Bib</th><th>EPC</th><th class="num">Reads</th><th class="num">Span</th></tr></thead>
-        <tbody><tr><td colspan="6" class="muted">No passes yet.</td></tr></tbody>
+        <thead><tr><th>Time</th><th>Reader</th><th class="num">Bib</th><th>Name</th><th>EPC</th><th class="num">Reads</th><th class="num">Span</th></tr></thead>
+        <tbody><tr><td colspan="7" class="muted">No passes yet.</td></tr></tbody>
       </table>
     </div>
   </section>
