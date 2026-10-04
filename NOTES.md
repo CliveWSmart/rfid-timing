@@ -46,6 +46,13 @@ Decisions and hardware learnings, so each phase starts with context. Spec: `SPEC
 - **WSL stalls:** several times a ~2.3 s stall (and a matching wall-clock step) was seen during test runs; tests were made robust to it. Production is expected to be Linux/Pi.
 - Tests: `python3 -m unittest test_rfid` (collector, fake reader) and `php tests/test_portal.php` (CSV parsing, tag linking, current-event logic).
 
+## Phase 3 status (2026-10-04)
+
+- Done: database v1/v2, Events (gun time, timing points), Participants (CSV, Read tag), Results (merge, ranking, CSV export). All in `portal/`, with `tests/test_portal.php` and `tests/test_results.php`.
+- Results page: `results_lib.php` has the rules, `results_api.php` loads the data. Merge = passes of one participant (any of their tags, any finish reader) that overlap or start within the merge window of the crossing's latest read; time = earliest first read. Exported CSV is comma separated with a UTF-8 BOM (South African Excel may want a semicolon: not done, ask Clive if his Excel opens it in one column).
+- NOT done yet: the Readers screen (edit name/IP/port/enabled; the collector reads the readers table at start, so a restart would be needed). How permanent tags carry over to a new event is still an open question.
+- Not yet checked on the real readers: Read tag, Results with real crossings. Do a dry run at the finish with 2-3 tags before an event.
+
 ## Open / unverified (needs hardware)
 
 - **Wall clock steps (decided 2026-10-04: warn only).** WSL2's clock stepped back about 2.3 s twice during testing (-2252 ms and -2359 ms; a pass even ended up with first_ms > last_ms). Production is expected to be a Linux laptop or Raspberry Pi, where NTP normally slews rather than steps, so we only warn. `ClockWatch` in `collector.py` compares wall vs monotonic clock every second; a difference of 200 ms or more logs `WALL CLOCK STEPPED`, emits an SSE `clock` event, shows in `--watch`, and is returned in `GET /readers` as `clock: {steps, last_step}`. The portal shows an amber banner for the rest of the collector session. Pass detection uses the monotonic clock so it is unaffected; `raw_reads.mono_ns` allows recovery within a session. It does not detect slewing, and it does not check that NTP is synced at all (spec 8 wants a warning if the offset is unknown: still open, and `timedatectl` isn't available under WSL).
