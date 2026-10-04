@@ -214,6 +214,7 @@ async function poll() {
     const data = await api('poll');
     showStatus(data);
     renderReaders(data);
+    renderPasses(data);
   } catch (e) {
     showStatus(null, e.message);
   } finally {
@@ -232,6 +233,26 @@ function renderReaders(data) {
     }
     updateCard(cards.get(r.id), r, data.now_ms, data.rates[String(r.id)]);
   }
+}
+
+/* ------------------------------------------------------------ live passes */
+
+// Pass time is the first read of the run (the spec's default); span = first to last read.
+function renderPasses(data) {
+  const names = new Map(data.readers.map((r) => [r.id, r.name]));
+  const body = $('passes').tBodies[0];
+  if (!data.passes.length) {
+    body.replaceChildren(el('tr', {}, el('td', { colspan: 6, class: 'muted' }, 'No passes yet.')));
+    return;
+  }
+  body.replaceChildren(...data.passes.map((p) => el('tr', {},
+    el('td', { class: 'mono' }, timeFmt.format(new Date(p.first_ms))),
+    el('td', {}, names.get(p.reader_id) || 'Reader ' + p.reader_id),
+    el('td', {}, p.bib || '?'),
+    el('td', { class: 'mono' }, p.epc),
+    el('td', { class: 'num' }, String(p.read_count)),
+    // max(0, ..): a wall-clock step during a pass can make last < first
+    el('td', { class: 'num' }, Math.max(0, p.last_ms - p.first_ms) + ' ms'))));
 }
 
 poll();
