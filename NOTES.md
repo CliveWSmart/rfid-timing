@@ -46,12 +46,16 @@ Decisions and hardware learnings, so each phase starts with context. Spec: `SPEC
 - **WSL stalls:** several times a ~2.3 s stall (and a matching wall-clock step) was seen during test runs; tests were made robust to it. Production is expected to be Linux/Pi.
 - Tests: `python3 -m unittest test_rfid` (collector, fake reader) and `php tests/test_portal.php` (CSV parsing, tag linking, current-event logic).
 
-## Phase 3 status (2026-10-04)
+## Phase 3 status (2026-10-04): done, confirmed on hardware by Clive (Results, CSV in Excel, Read tag)
 
-- Done: database v1/v2, Events (gun time, timing points), Participants (CSV, Read tag), Results (merge, ranking, CSV export). All in `portal/`, with `tests/test_portal.php` and `tests/test_results.php`.
-- Results page: `results_lib.php` has the rules, `results_api.php` loads the data. Merge = passes of one participant (any of their tags, any finish reader) that overlap or start within the merge window of the crossing's latest read; time = earliest first read. Exported CSV is comma separated with a UTF-8 BOM (South African Excel may want a semicolon: not done, ask Clive if his Excel opens it in one column).
-- NOT done yet: the Readers screen (edit name/IP/port/enabled; the collector reads the readers table at start, so a restart would be needed). How permanent tags carry over to a new event is still an open question.
-- Not yet checked on the real readers: Read tag, Results with real crossings. Do a dry run at the finish with 2-3 tags before an event.
+- Built: database v1/v2, Events, Participants (CSV, Read tag, permanent tags from CSV), Results, Readers screen, clock warnings (steps + NTP), `start.py`, `deploy/` (systemd), `backup.py`, `SETUP.md`.
+- **Results page:** `results_lib.php` has the rules, `results_api.php` loads the data. Merge = passes of one participant (any of their tags, any finish reader) that overlap or start within the merge window of the crossing's latest read; time = earliest first read. **One antenna is enough**: seeing a tag on fewer than all readers is NOT a warning (a runner on the far left may miss the others). Ties to the millisecond share a position (all tags in one reader burst get the same timestamp). Export is comma separated with a UTF-8 BOM; Clive's Excel opens it fine.
+- **Permanent tags come from the participants CSV** (column `tag`, `epc`, `permanent_tag`...; several separated by `|`). Import links them as permanent in the same transaction as the list. A permanent tag listed for another bib moves (CSV wins); one that is a hire tag on another bib is refused; tags linked with Read tag survive a re-import. Clive's `data/participants.csv` already has a `tag` column (3 permanent tags).
+- **Readers screen:** edit name/IP/port/enabled, add a reader (e.g. a spare at the registration desk so linking tags doesn't pause finish readers). Collector reads the list at start; rows show "restart needed". Names come from the DB on the Live page without a restart. A reader's own IP cannot be changed through the protocol.
+- **Clock:** `ClockWatch` (steps) and `ntp_status()` via `timedatectl` (synced / not_synced / unknown, every 5 min). On this WSL machine timedatectl works and reports synced, yet the clock still stepped back ~2.3 s several times.
+- **start.py** starts collector + portal (free port from 8181, PHP workers in their own process group, clean shutdown on Ctrl-C / SIGTERM). **systemd:** `deploy/rfid-timing.service.in` passed `systemd-analyze verify`; `deploy/install.sh` has NOT been run (would install a service). **backup.py** uses SQLite's backup API (safe while running).
+- Still not decided / not built: nothing blocking. Phase 4 (cloud sync) waits for Clive's hosting. Phase 5 (writing EPCs) is probably unnecessary now that tags are linked by their unique EPC.
+- Not yet run on the real hardware: `start.py`, the Readers screen, permanent tags from the CSV on a real tag, the NTP banner on a Pi.
 
 ## Open / unverified (needs hardware)
 
