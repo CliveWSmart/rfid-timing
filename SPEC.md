@@ -190,7 +190,7 @@ Every set command reads back (0x21/0x36) and returns the confirmed value, not th
 
 ## 5. Admin portal (PHP)
 
-Built. Plain PHP 8 with PDO SQLite, vanilla JS, no framework or library, no login (it listens on localhost only; use an SSH tunnel to reach it from another computer). Pages: **Live**, **Events**, **Participants**, **Results**, **Readers**. The front end polls `api.php` (every second on Live, every 2 s on Results); the portal does not use SSE. Times are shown in Africa/Johannesburg (UTC+2, no daylight saving).
+Built. Plain PHP 8 with PDO SQLite, vanilla JS, no framework or library, no login of its own (it listens on localhost only; to reach it from another computer use an SSH tunnel, or the optional Apache front in `deploy/`, which adds a password for the local network). Pages: **Live**, **Events**, **Participants**, **Results**, **Readers**. The front end polls `api.php` (every second on Live, every 2 s on Results); the portal does not use SSE. Times are shown in Africa/Johannesburg (UTC+2, no daylight saving).
 
 ### 5.1 Live
 A card per reader: live status (collecting / not collecting / offline), firmware, mode, reads/sec, last read, and controls — power slider, frequency (SA 915–921 / Full 902–928 / custom channels), scan time, mode switch (answer mode asks for confirmation because nothing is timed in it), Beep, and **Test read** (inventory with TID; shows who each tag is linked to). Every Apply shows the value the reader confirmed. Below: a rolling table of the latest 50 passes (time, reader, bib, name, EPC, reads, span), with names from the current event's tag links; an unlinked tag shows only its EPC. The "current event" is the most recent running event, else the most recent event. The beeper toggle of v0.1 is not built (4.4).
@@ -246,7 +246,7 @@ Times are UTC milliseconds. Migrations are additive, run in a transaction by the
 - **Service and logs:** the collector writes `logs/collector.log`, rotated daily (30 kept). `deploy/rfid-timing.service.in` and `deploy/install.sh` make `start.py` a systemd service (unit checked with `systemd-analyze verify`; installing it is **deferred**).
 - **Platforms:** Linux (laptop, Raspberry Pi) is the target; WSL works for development. Native Windows is not supported (`start.py` uses POSIX process groups and signals).
 - **Backups:** `backup.py` makes an integrity-checked copy of the database (SQLite backup API, safe while running) and the daily CSVs.
-- **Security:** localhost only, no login, no external requests. Hardware safety rules are in `CLAUDE.md` and enforced in code.
+- **Security:** the portal and collector API listen on localhost only, no external requests. The portal has no login; the optional Apache front (`deploy/apache-rfid-timing.conf`) lets this machine in freely and private-network computers in with a password (plain http). Hardware safety rules are in `CLAUDE.md` and enforced in code.
 
 ## 9. Phases
 

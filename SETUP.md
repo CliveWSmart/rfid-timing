@@ -38,17 +38,23 @@ sudo deploy/install.sh remove   # uninstall
 The portal listens on this machine only (127.0.0.1) and has no login. To use it from another computer, tunnel to it:
 `ssh -L 8181:127.0.0.1:8181 pi@<address-of-the-pi>` and open http://127.0.0.1:8181/ on your computer.
 
-### Optional: a fixed address through Apache
+### Optional: a fixed address through Apache, and access from other computers
 
-If Apache runs on this machine, the portal can also appear at http://localhost/rfid-timing/:
+If Apache runs on this machine, the portal can also appear at http://localhost/rfid-timing/ and, with a password,
+to other computers on the local network at `http://<this machine's address>/rfid-timing/`:
 
 ```
-sudo deploy/apache-install.sh          # install (restarts Apache)
-sudo deploy/apache-install.sh remove   # uninstall
+sudo deploy/apache-install.sh            # install or update (asks for a password the first time; restarts Apache)
+sudo deploy/apache-install.sh password   # change the password
+sudo deploy/apache-install.sh remove     # uninstall
 ```
 
-Apache only passes requests on to the portal on port 8181, so `start.py` (or the service above) must still be
-running; without it the address answers "503 Service Unavailable". It is limited to this machine, like the portal.
+- On this machine there is no password. Other computers must be on a private network address (192.168.x.x,
+  10.x.x.x, 172.16-31.x.x) and log in with user name `rfid` and the password. Anything else is refused.
+- It is plain http, so the password crosses the network unencrypted. Use it on your own cabled network or a
+  Wi-Fi you control, not on a network shared with strangers.
+- Apache only passes requests on to the portal on port 8181, so `start.py` (or the service above) must still be
+  running; without it the address answers "503 Service Unavailable".
 
 ## 4. Clock
 
