@@ -38,6 +38,18 @@ sudo deploy/install.sh remove   # uninstall
 The portal listens on this machine only (127.0.0.1) and has no login. To use it from another computer, tunnel to it:
 `ssh -L 8181:127.0.0.1:8181 pi@<address-of-the-pi>` and open http://127.0.0.1:8181/ on your computer.
 
+### Optional: a fixed address through Apache
+
+If Apache runs on this machine, the portal can also appear at http://localhost/rfid-timing/:
+
+```
+sudo deploy/apache-install.sh          # install (restarts Apache)
+sudo deploy/apache-install.sh remove   # uninstall
+```
+
+Apache only passes requests on to the portal on port 8181, so `start.py` (or the service above) must still be
+running; without it the address answers "503 Service Unavailable". It is limited to this machine, like the portal.
+
 ## 4. Clock
 
 Race times are measured from the gun time on this machine's own clock, so they stay right as long as the clock does
