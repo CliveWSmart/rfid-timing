@@ -104,6 +104,10 @@ php tests/test_results.php
 | [NOTES.md](NOTES.md) | Decisions and hardware findings, in date order |
 | [CLAUDE.md](CLAUDE.md) | Rules for working on the code |
 
+## Licence
+
+[MIT](LICENSE): free to use, change and share, with no warranty.
+
 ## A word of caution about the readers
 
 The software deliberately refuses to send the reader commands that change the baud rate, or that kill or lock
