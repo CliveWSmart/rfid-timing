@@ -38,7 +38,7 @@ Sections 2.1–2.7 were tested against Reader 03 on 2026-10-04 unless marked *(u
 |---|---|---|---|
 | Reader 01 | 192.168.1.3 | 6000 | working; its work mode differed from the others (see 2.8) |
 | Reader 02 | 192.168.1.4 | 6000 | working |
-| Reader 03 | 192.168.1.5 | 6000 | fully probed, S/N 13110109 |
+| Reader 03 | 192.168.1.5 | 6000 | fully probed |
 
 Reader id = last IP octet − 2. The readers share the office LAN (192.168.1.x); .3–.5 are kept free of other devices. At venues, use an isolated switch on the same range. More readers can be added on the Readers page (ids follow on from the highest).
 
